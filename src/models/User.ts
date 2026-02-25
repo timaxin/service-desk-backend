@@ -2,31 +2,35 @@
  * Модель пользователя Service Desk
  */
 
-import mongoose, { Schema, Document } from 'mongoose';
+import mongoose, { Schema, HydratedDocument } from 'mongoose';
 import * as bcrypt from 'bcryptjs';
 import { SafeUser, UserRole } from '../types';
 
 // Интерфейс для пользователя
-interface IUser extends Document {
+interface IUserSchema {
   username: string;
   email: string;
   password: string;
   role: UserRole;
   isActive: boolean;
   lastLogin?: Date;
+  createdAt: Date;
+  updatedAt: Date;
   
   // Методы
   comparePassword(candidatePassword: string): Promise<boolean>;
   toSafeObject(): SafeUser;
 }
 
+type UserDocument = HydratedDocument<IUserSchema>;
+
 // Статические методы модели
-interface UserModel extends mongoose.Model<IUser> {
-  findByEmailWithPassword(email: string): Promise<IUser | null>;
+interface UserModel extends mongoose.Model<IUserSchema> {
+  findByEmailWithPassword(email: string): Promise<UserDocument | null>;
 }
 
 // Схема пользователя
-const userSchema = new Schema<IUser, UserModel>({
+const userSchema = new Schema<IUserSchema, UserModel>({
   username: {
     type: String,
     required: [true, 'Имя пользователя обязательно'],
@@ -73,7 +77,7 @@ userSchema.index({ username: 1 });
 userSchema.index({ role: 1 });
 
 // Middleware для хеширования пароля перед сохранением
-userSchema.pre('save', async function(next) {
+userSchema.pre('save', async function(this: UserDocument, next) {
   // Хешировать пароль только если он был изменен
   if (!this.isModified('password')) return next();
   
@@ -87,19 +91,19 @@ userSchema.pre('save', async function(next) {
 });
 
 // Метод для сравнения паролей
-userSchema.methods.comparePassword = async function(candidatePassword: string): Promise<boolean> {
+userSchema.methods['comparePassword'] = async function(this: UserDocument, candidatePassword: string): Promise<boolean> {
   return bcrypt.compare(candidatePassword, this.password);
 };
 
 // Метод для безопасного возврата данных пользователя (без пароля)
-userSchema.methods.toSafeObject = function(): SafeUser {
+userSchema.methods['toSafeObject'] = function(this: UserDocument): SafeUser {
   const userObject = this.toObject();
-  delete userObject.password;
-  return userObject as SafeUser;
+  const { password: _password, ...safeUser } = userObject;
+  return safeUser as unknown as SafeUser;
 };
 
 // Статический метод для поиска пользователя с паролем
-userSchema.statics.findByEmailWithPassword = function(email: string) {
+userSchema.statics['findByEmailWithPassword'] = function(this: UserModel, email: string) {
   return this.findOne({ email }).select('+password');
 };
 
@@ -109,14 +113,14 @@ userSchema.virtual('displayName').get(function() {
 });
 
 // Middleware для обновления lastLogin при входе
-userSchema.pre('save', function(next) {
+userSchema.pre('save', function(this: UserDocument, next) {
   if (this.isModified('lastLogin') && this.lastLogin) {
     console.log(`Последний вход пользователя ${this.username}: ${this.lastLogin}`);
   }
   next();
 });
 
-const User = mongoose.model<IUser, UserModel>('User', userSchema);
+const User = mongoose.model<IUserSchema, UserModel>('User', userSchema);
 
 export default User;
-export type { IUser };
+export type { IUserSchema as IUser };

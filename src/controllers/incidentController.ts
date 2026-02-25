@@ -3,7 +3,6 @@
  */
 
 import { Response, Request } from 'express';
-import { AuthenticatedRequest } from '../middleware/auth';
 // Временно импортируем Incident как any, так как модели еще не переписаны на TypeScript
 const IncidentModel = require('../models/Incident');
 import { handleValidationErrors, validateRequiredField, validateEnum } from '../utils/validationUtils';

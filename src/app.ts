@@ -8,7 +8,6 @@
 
 import express from 'express';
 import session from 'express-session';
-import mongoose from 'mongoose';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
@@ -29,7 +28,7 @@ const incidentRoutes = require('./routes/incidents');
 const connectDB = require('./config/database');
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env['PORT'] || 3000;
 
 // Безопасные middleware
 app.use(helmet()); // Защита от HTTP уязвимостей
@@ -46,7 +45,7 @@ app.use('/api/', limiter);
 
 // CORS настройка для работы с фронтендом
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+  origin: process.env['FRONTEND_URL'] || 'http://localhost:3000',
   credentials: true, // Важно для работы с cookies
   optionsSuccessStatus: 200 // Для совместимости со старыми браузерами
 }));
@@ -57,11 +56,11 @@ app.use(express.urlencoded({ extended: true }));
 
 // Настройка сессий для безопасной аутентификации
 app.use(session({
-  secret: process.env.SESSION_SECRET || 'your-secret-key-change-in-production',
+  secret: process.env['SESSION_SECRET'] || 'your-secret-key-change-in-production',
   resave: false,
   saveUninitialized: false,
   cookie: {
-    secure: process.env.NODE_ENV === 'production', // https только в production
+    secure: process.env['NODE_ENV'] === 'production', // https только в production
     httpOnly: true, // JavaScript не может получить доступ к cookie
     maxAge: 24 * 60 * 60 * 1000, // 24 часа
     sameSite: 'strict' // Защита от CSRF атак
@@ -86,16 +85,16 @@ app.get('/api/health', (req: Request, res: Response) => {
 });
 
 // Обработка ошибок
-app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
+app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   console.error(err.stack);
   res.status(500).json({ 
     error: 'Внутренняя ошибка сервера',
-    message: process.env.NODE_ENV === 'development' ? err.message : undefined
+    message: process.env['NODE_ENV'] === 'development' ? err.message : undefined
   });
 });
 
 // 404 обработчик
-app.use('*', (req: Request, res: Response) => {
+app.use('*', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'Маршрут не найден' });
 });
 

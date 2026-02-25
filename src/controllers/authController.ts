@@ -6,7 +6,6 @@
  */
 
 import { Response, Request } from 'express';
-import { AuthenticatedRequest } from '../middleware/auth';
 // Временно импортируем User как any, так как модели еще не переписаны на TypeScript
 const UserModel = require('../models/User');
 import { handleValidationErrors } from '../utils/validationUtils';
@@ -45,7 +44,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
     // Сохранение данных в сессию
     if (req.session) {
-      req.session.user = {
+      (req.session as any).user = {
         id: user._id.toString(),
         username: user.username,
         email: user.email,
@@ -98,7 +97,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
 
     // Сохранение данных в сессию
     if (req.session) {
-      req.session.user = {
+      (req.session as any).user = {
         id: user._id.toString(),
         username: user.username,
         email: user.email,
@@ -124,7 +123,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
  */
 export const logout = async (req: Request, res: Response): Promise<void> => {
   try {
-    const username = req.session?.user?.username || 'неизвестный';
+    const username = (req.session as any)?.user?.username || 'неизвестный';
     
     // Уничтожение сессии
     if (req.session) {
@@ -154,7 +153,7 @@ export const getStatus = (req: Request, res: Response): void => {
   if (isAuthenticated(req)) {
     return sendSuccess(res, {
       authenticated: true,
-      user: req.session.user,
+      user: (req.session as any).user,
       sessionActive: true
     });
   } else {
@@ -175,11 +174,11 @@ export const getMe = async (req: Request, res: Response): Promise<void> => {
       return sendUnauthorized(res);
     }
 
-    const user = await UserModel.findById(req.session!.user.id);
+    const user = await UserModel.findById((req.session as any)!.user.id);
     if (!user) {
       // Если пользователь не найден, очищаем сессию
       if (req.session) {
-        req.session.destroy();
+        req.session.destroy(() => undefined);
       }
       return sendUnauthorized(res, 'Пользователь не найден');
     }

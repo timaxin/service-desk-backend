@@ -2,17 +2,19 @@
  * Модель инцидента Service Desk
  */
 
-import mongoose, { Schema, Document } from 'mongoose';
-import { IIncident, IncidentStatus, IncidentSeverity, IncidentType, IncidentUpdate, StatusChange } from '../types';
+import mongoose, { Schema, HydratedDocument } from 'mongoose';
+import { IIncident, IncidentStatus, IncidentUpdate, StatusChange } from '../types';
 
 // Интерфейс для методов инцидента
-interface IIncidentMethods extends Document {
+interface IIncidentMethods {
   changeStatus(newStatus: IncidentStatus, userId: string, comment?: string): Promise<void>;
   addUpdate(message: string, userId: string, isPublic: boolean): Promise<void>;
 }
 
+type IncidentDocument = HydratedDocument<IIncident, IIncidentMethods>;
+
 // Статические методы модели
-interface IncidentModel extends mongoose.Model<IIncidentMethods> {
+interface IncidentModel extends mongoose.Model<IIncident, {}, IIncidentMethods> {
   getStats(filters?: any): Promise<any>;
 }
 
@@ -38,7 +40,7 @@ const updateSchema = new Schema<IncidentUpdate>({
 });
 
 // Схема изменения статуса
-const statusChangeSchema = new Schema<StatusChange>({
+const statusChangeSchema = new Schema<StatusChange<IncidentStatus>>({
   fromStatus: {
     type: String,
     enum: ['new', 'investigating', 'identified', 'monitoring', 'resolved', 'closed'],
@@ -66,7 +68,7 @@ const statusChangeSchema = new Schema<StatusChange>({
 });
 
 // Основная схема инцидента
-const incidentSchema = new Schema<IIncidentMethods, IncidentModel>({
+const incidentSchema = new Schema<IIncident, IncidentModel, IIncidentMethods>({
   incidentNumber: {
     type: String,
     required: true,
@@ -183,14 +185,14 @@ incidentSchema.index({ detectedAt: -1 });
 // Генерация номера инцидента перед сохранением
 incidentSchema.pre('save', async function(next) {
   if (this.isNew && !this.incidentNumber) {
-    const count = await this.constructor.countDocuments();
+    const count = await (this.constructor as mongoose.Model<IIncident>).countDocuments();
     this.incidentNumber = `INC-${String(count + 1).padStart(6, '0')}`;
   }
   next();
 });
 
 // Метод для изменения статуса
-incidentSchema.methods.changeStatus = async function(newStatus: IncidentStatus, userId: string, comment?: string): Promise<void> {
+incidentSchema.methods.changeStatus = async function(this: IncidentDocument, newStatus: IncidentStatus, userId: string, comment?: string): Promise<void> {
   const oldStatus = this.status;
   
   // Добавляем запись в историю изменений
@@ -198,7 +200,7 @@ incidentSchema.methods.changeStatus = async function(newStatus: IncidentStatus, 
     fromStatus: oldStatus,
     toStatus: newStatus,
     changedBy: userId,
-    comment,
+    ...(comment !== undefined ? { comment } : {}),
     changedAt: new Date()
   });
   
@@ -214,7 +216,7 @@ incidentSchema.methods.changeStatus = async function(newStatus: IncidentStatus, 
 };
 
 // Метод для добавления обновления
-incidentSchema.methods.addUpdate = async function(message: string, userId: string, isPublic: boolean): Promise<void> {
+incidentSchema.methods.addUpdate = async function(this: IncidentDocument, message: string, userId: string, isPublic: boolean): Promise<void> {
   this.updates.push({
     message,
     author: userId,
@@ -226,7 +228,7 @@ incidentSchema.methods.addUpdate = async function(message: string, userId: strin
 };
 
 // Виртуальное поле для времени решения
-incidentSchema.virtual('resolutionTime').get(function() {
+incidentSchema.virtual('resolutionTime').get(function(this: IncidentDocument) {
   if (this.detectedAt && this.resolvedAt) {
     return this.resolvedAt.getTime() - this.detectedAt.getTime();
   }
@@ -234,12 +236,12 @@ incidentSchema.virtual('resolutionTime').get(function() {
 });
 
 // Виртуальное поле для возраста инцидента
-incidentSchema.virtual('age').get(function() {
+incidentSchema.virtual('age').get(function(this: IncidentDocument) {
   return Date.now() - this.detectedAt.getTime();
 });
 
 // Статический метод для получения статистики
-incidentSchema.statics.getStats = async function(filters?: any) {
+incidentSchema.statics['getStats'] = async function(this: IncidentModel, filters?: any) {
   const matchFilters = filters || {};
   
   const stats = await this.aggregate([
@@ -316,6 +318,6 @@ incidentSchema.statics.getStats = async function(filters?: any) {
   return result;
 };
 
-const Incident = mongoose.model<IIncidentMethods, IncidentModel>('Incident', incidentSchema);
+const Incident = mongoose.model<IIncident, IncidentModel>('Incident', incidentSchema);
 
 export default Incident;

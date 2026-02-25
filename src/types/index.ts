@@ -64,7 +64,7 @@ export interface IIncident extends Document {
   preventionPlan?: string;
   impactCost?: number;
   updates: IncidentUpdate[];
-  statusHistory: StatusChange[];
+  statusHistory: StatusChange<IncidentStatus>[];
   relatedRequests: string[];
   createdAt: Date;
   updatedAt: Date;
@@ -75,17 +75,17 @@ export interface IIncident extends Document {
 }
 
 export interface IncidentUpdate {
-  _id: string;
+  _id?: string;
   message: string;
   author: string | IUser;
   isPublic: boolean;
   createdAt: Date;
 }
 
-export interface StatusChange {
-  _id: string;
-  fromStatus: IncidentStatus;
-  toStatus: IncidentStatus;
+export interface StatusChange<TStatus extends string = IncidentStatus> {
+  _id?: string;
+  fromStatus: TStatus;
+  toStatus: TStatus;
   changedBy: string | IUser;
   comment?: string;
   changedAt: Date;
@@ -107,7 +107,7 @@ export interface IRequest extends Document {
   createdBy: string | IUser;
   assignedTo?: string | IUser;
   comments: Comment[];
-  statusHistory: StatusChange[];
+  statusHistory: StatusChange<RequestStatus>[];
   createdAt: Date;
   updatedAt: Date;
   
@@ -117,7 +117,7 @@ export interface IRequest extends Document {
 }
 
 export interface Comment {
-  _id: string;
+  _id?: string;
   text: string;
   author: string | IUser;
   isInternal: boolean;

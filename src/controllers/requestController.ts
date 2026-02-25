@@ -3,7 +3,6 @@
  */
 
 import { Response, Request } from 'express';
-import { AuthenticatedRequest } from '../middleware/auth';
 // Временно импортируем Request как any, так как модели еще не переписаны на TypeScript
 const RequestModel = require('../models/Request');
 import { handleValidationErrors, validateRequiredField, validateEnum } from '../utils/validationUtils';
@@ -27,7 +26,7 @@ export const getRequests = async (req: Request, res: Response): Promise<void> =>
 
     // Выполнение запроса с пагинацией
     const { data: requests, total } = await executePaginatedQuery(
-      Request,
+      RequestModel,
       filterWithSearch,
       sort,
       paginationOptions,

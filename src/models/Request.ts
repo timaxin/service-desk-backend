@@ -2,17 +2,19 @@
  * Модель запроса Service Desk
  */
 
-import mongoose, { Schema, Document } from 'mongoose';
-import { IRequest, RequestStatus, RequestPriority, RequestCategory, Comment, StatusChange } from '../types';
+import mongoose, { Schema, HydratedDocument } from 'mongoose';
+import { IRequest, RequestStatus, Comment, StatusChange } from '../types';
 
 // Интерфейс для методов запроса
-interface IRequestMethods extends Document {
+interface IRequestMethods {
   changeStatus(newStatus: RequestStatus, userId: string, comment?: string): Promise<void>;
   addComment(text: string, userId: string, isInternal: boolean): Promise<void>;
 }
 
+type RequestDocument = HydratedDocument<IRequest, IRequestMethods>;
+
 // Статические методы модели
-interface RequestModel extends mongoose.Model<IRequestMethods> {
+interface RequestModel extends mongoose.Model<IRequest, {}, IRequestMethods> {
   getStats(filters?: any): Promise<any>;
 }
 
@@ -38,7 +40,7 @@ const commentSchema = new Schema<Comment>({
 });
 
 // Схема изменения статуса
-const statusChangeSchema = new Schema<StatusChange>({
+const statusChangeSchema = new Schema<StatusChange<RequestStatus>>({
   fromStatus: {
     type: String,
     enum: ['new', 'in_progress', 'pending', 'resolved', 'closed'],
@@ -66,7 +68,7 @@ const statusChangeSchema = new Schema<StatusChange>({
 });
 
 // Основная схема запроса
-const requestSchema = new Schema<IRequestMethods, RequestModel>({
+const requestSchema = new Schema<IRequest, RequestModel, IRequestMethods>({
   title: {
     type: String,
     required: [true, 'Название запроса обязательно'],
@@ -126,7 +128,7 @@ requestSchema.index({ createdAt: -1 });
 requestSchema.index({ tags: 1 });
 
 // Метод для изменения статуса
-requestSchema.methods.changeStatus = async function(newStatus: RequestStatus, userId: string, comment?: string): Promise<void> {
+requestSchema.methods.changeStatus = async function(this: RequestDocument, newStatus: RequestStatus, userId: string, comment?: string): Promise<void> {
   const oldStatus = this.status;
   
   // Добавляем запись в историю изменений
@@ -134,7 +136,7 @@ requestSchema.methods.changeStatus = async function(newStatus: RequestStatus, us
     fromStatus: oldStatus,
     toStatus: newStatus,
     changedBy: userId,
-    comment,
+    ...(comment !== undefined ? { comment } : {}),
     changedAt: new Date()
   });
   
@@ -145,7 +147,7 @@ requestSchema.methods.changeStatus = async function(newStatus: RequestStatus, us
 };
 
 // Метод для добавления комментария
-requestSchema.methods.addComment = async function(text: string, userId: string, isInternal: boolean): Promise<void> {
+requestSchema.methods.addComment = async function(this: RequestDocument, text: string, userId: string, isInternal: boolean): Promise<void> {
   this.comments.push({
     text,
     author: userId,
@@ -158,17 +160,17 @@ requestSchema.methods.addComment = async function(text: string, userId: string, 
 };
 
 // Виртуальное поле для возраста запроса
-requestSchema.virtual('age').get(function() {
+requestSchema.virtual('age').get(function(this: RequestDocument) {
   return Date.now() - this.createdAt.getTime();
 });
 
 // Виртуальное поле для количества комментариев
-requestSchema.virtual('commentCount').get(function() {
+requestSchema.virtual('commentCount').get(function(this: RequestDocument) {
   return this.comments.length;
 });
 
 // Статический метод для получения статистики
-requestSchema.statics.getStats = async function(filters?: any) {
+requestSchema.statics['getStats'] = async function(this: RequestModel, filters?: any) {
   const matchFilters = filters || {};
   
   const stats = await this.aggregate([
@@ -246,12 +248,12 @@ requestSchema.statics.getStats = async function(filters?: any) {
 };
 
 // Middleware для логирования изменений статуса
-requestSchema.post('save', function() {
+requestSchema.post('save', function(this: RequestDocument) {
   if (this.isModified('status')) {
     console.log(`Статус запроса #${this._id} изменен на ${this.status}`);
   }
 });
 
-const Request = mongoose.model<IRequestMethods, RequestModel>('Request', requestSchema);
+const Request = mongoose.model<IRequest, RequestModel>('Request', requestSchema);
 
 export default Request;
