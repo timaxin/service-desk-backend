@@ -2,29 +2,32 @@
  * Контроллер для работы с инцидентами Service Desk
  */
 
-const Incident = require('../models/Incident');
-const { handleValidationErrors, validateRequiredField, validateEnum } = require('../utils/validationUtils');
-const { sendSuccess, sendSuccessWithPagination, sendCreated, sendNotFound, sendForbidden, handleError } = require('../utils/responseUtils');
-const { buildFilter, addTextSearch, buildSort, buildPaginationOptions, buildPaginationResponse, addPeriodFilter, executePaginatedQuery } = require('../utils/queryUtils');
-const { isSupportOrAdmin, canDeleteResource } = require('../utils/authUtils');
+import { Response, Request } from 'express';
+import { AuthenticatedRequest } from '../middleware/auth';
+// Временно импортируем Incident как any, так как модели еще не переписаны на TypeScript
+const IncidentModel = require('../models/Incident');
+import { handleValidationErrors, validateRequiredField, validateEnum } from '../utils/validationUtils';
+import { sendSuccess, sendSuccessWithPagination, sendCreated, sendNotFound, sendForbidden, handleError } from '../utils/responseUtils';
+import { buildFilter, addTextSearch, buildSort, buildPaginationOptions, buildPaginationResponse, addPeriodFilter, executePaginatedQuery } from '../utils/queryUtils';
+import { isSupportOrAdmin, canDeleteResource } from '../utils/authUtils';
 
 /**
  * Получение списка инцидентов с пагинацией и фильтрацией
  * GET /api/incidents
  */
-const getIncidents = async (req, res) => {
+export const getIncidents = async (req: Request, res: Response): Promise<void> => {
   try {
     const query = req.query;
     
     // Построение фильтров
     const filter = buildFilter(query, ['status', 'severity', 'type', 'assignedTo', 'createdBy']);
-    const filterWithSearch = addTextSearch(filter, query.search, ['title', 'description', 'incidentNumber']);
-    const sort = buildSort(query.sortBy, query.sortOrder);
+    const filterWithSearch = addTextSearch(filter, query['search'] as string, ['title', 'description', 'incidentNumber']);
+    const sort = buildSort(query['sortBy'] as string, query['sortOrder'] as 'asc' | 'desc' | undefined);
     const paginationOptions = buildPaginationOptions(query);
 
     // Выполнение запроса с пагинацией
     const { data: incidents, total } = await executePaginatedQuery(
-      Incident,
+      IncidentModel,
       filterWithSearch,
       sort,
       paginationOptions,
@@ -41,7 +44,7 @@ const getIncidents = async (req, res) => {
     return sendSuccessWithPagination(res, incidents, pagination);
 
   } catch (error) {
-    handleError(res, error, 'Ошибка получения инцидентов:', 'Ошибка при получении инцидентов');
+    handleError(res, error as Error, 'Ошибка получения инцидентов:', 'Ошибка при получении инцидентов');
   }
 };
 
@@ -49,9 +52,9 @@ const getIncidents = async (req, res) => {
  * Получение одного инцидента по ID
  * GET /api/incidents/:id
  */
-const getIncidentById = async (req, res) => {
+export const getIncidentById = async (req: Request, res: Response): Promise<void> => {
   try {
-    const incident = await Incident.findById(req.params.id)
+    const incident = await IncidentModel.findById(req.params['id'])
       .populate('createdBy', 'username email')
       .populate('assignedTo', 'username email')
       .populate('responseTeam', 'username email')
@@ -66,7 +69,7 @@ const getIncidentById = async (req, res) => {
     return sendSuccess(res, incident);
 
   } catch (error) {
-    handleError(res, error, 'Ошибка получения инцидента:', 'Ошибка при получении инцидента');
+    handleError(res, error as Error, 'Ошибка получения инцидента:', 'Ошибка при получении инцидента');
   }
 };
 
@@ -74,21 +77,13 @@ const getIncidentById = async (req, res) => {
  * Создание нового инцидента
  * POST /api/incidents
  */
-const createIncident = async (req, res) => {
+export const createIncident = async (req: Request, res: Response): Promise<void> => {
   try {
     if (!handleValidationErrors(req, res)) return;
 
-    const {
-      title,
-      description,
-      severity,
-      type,
-      affectedServices,
-      affectedUsers,
-      startedAt
-    } = req.body;
+    const { title, description, severity, type, affectedServices = [], affectedUsers = { estimated: 0, actual: 0 }, startedAt } = req.body;
 
-    const incident = new Incident({
+    const newIncident = new IncidentModel({
       title,
       description,
       severity,
@@ -96,20 +91,20 @@ const createIncident = async (req, res) => {
       affectedServices: affectedServices || [],
       affectedUsers: affectedUsers || { estimated: 0, actual: 0 },
       startedAt: startedAt || new Date(),
-      createdBy: req.user._id
+      createdBy: (req as any).user._id
     });
 
-    await incident.save();
+    await newIncident.save();
 
     // Заполняем данные пользователя для ответа
-    await incident.populate('createdBy', 'username email');
+    await newIncident.populate('createdBy', 'username email');
 
-    console.log(`✅ Создан новый инцидент ${incident.incidentNumber} пользователем ${req.user.username}`);
+    console.log(`✅ Создан новый инцидент ${newIncident.incidentNumber} пользователем ${(req as any).user.username}`);
 
-    return sendCreated(res, incident, 'Инцидент успешно создан');
+    return sendCreated(res, newIncident, 'Инцидент успешно создан');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка создания инцидента:', 'Ошибка при создании инцидента');
+    handleError(res, error as Error, 'Ошибка создания инцидента:', 'Ошибка при создании инцидента');
   }
 };
 
@@ -117,32 +112,18 @@ const createIncident = async (req, res) => {
  * Обновление инцидента
  * PUT /api/incidents/:id
  */
-const updateIncident = async (req, res) => {
+export const updateIncident = async (req: Request, res: Response): Promise<void> => {
   try {
     if (!handleValidationErrors(req, res)) return;
 
-    const {
-      title,
-      description,
-      severity,
-      type,
-      affectedServices,
-      affectedUsers,
-      assignedTo,
-      responseTeam,
-      rootCause,
-      resolution,
-      preventionPlan,
-      impactCost
-    } = req.body;
-
-    const incident = await Incident.findById(req.params.id);
+    const { title, description, severity, type, affectedServices, affectedUsers, assignedTo, responseTeam, rootCause, resolution, preventionPlan, impactCost } = req.body;
+    const incident = await IncidentModel.findById(req.params['id']);
     if (!incident) {
       return sendNotFound(res, 'Инцидент');
     }
 
     // Проверка прав на редактирование
-    if (!isSupportOrAdmin(req.user)) {
+    if (!isSupportOrAdmin((req as any).user)) {
       return sendForbidden(res, 'Недостаточно прав для редактирования инцидента');
     }
 
@@ -163,12 +144,12 @@ const updateIncident = async (req, res) => {
     await incident.save();
     await incident.populate('createdBy assignedTo responseTeam', 'username email');
 
-    console.log(`✅ Инцидент ${incident.incidentNumber} обновлен пользователем ${req.user.username}`);
+    console.log(`✅ Инцидент ${incident.incidentNumber} обновлен пользователем ${(req as any).user.username}`);
 
     return sendSuccess(res, incident, 'Инцидент успешно обновлен');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка обновления инцидента:', 'Ошибка при обновлении инцидента');
+    handleError(res, error as Error, 'Ошибка обновления инцидента:', 'Ошибка при обновлении инцидента');
   }
 };
 
@@ -176,7 +157,7 @@ const updateIncident = async (req, res) => {
  * Изменение статуса инцидента
  * PATCH /api/incidents/:id/status
  */
-const changeIncidentStatus = async (req, res) => {
+export const changeIncidentStatus = async (req: Request, res: Response): Promise<void> => {
   try {
     const { status, comment } = req.body;
 
@@ -184,18 +165,18 @@ const changeIncidentStatus = async (req, res) => {
       return;
     }
 
-    const incident = await Incident.findById(req.params.id);
+    const incident = await IncidentModel.findById(req.params['id']);
     if (!incident) {
       return sendNotFound(res, 'Инцидент');
     }
 
     // Проверка прав на изменение статуса
-    if (!isSupportOrAdmin(req.user)) {
+    if (!isSupportOrAdmin((req as any).user)) {
       return sendForbidden(res, 'Недостаточно прав для изменения статуса инцидента');
     }
 
     const oldStatus = incident.status;
-    await incident.changeStatus(status, req.user._id, comment);
+    await incident.changeStatus(status, (req as any).user._id, comment);
     await incident.populate('statusHistory.changedBy', 'username');
 
     console.log(`✅ Статус инцидента ${incident.incidentNumber} изменен с ${oldStatus} на ${status}`);
@@ -203,7 +184,7 @@ const changeIncidentStatus = async (req, res) => {
     return sendSuccess(res, incident, 'Статус успешно изменен');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка изменения статуса:', 'Ошибка при изменении статуса');
+    handleError(res, error as Error, 'Ошибка изменения статуса:', 'Ошибка при изменении статуса');
   }
 };
 
@@ -211,7 +192,7 @@ const changeIncidentStatus = async (req, res) => {
  * Добавление обновления к инциденту
  * POST /api/incidents/:id/updates
  */
-const addUpdate = async (req, res) => {
+export const addUpdate = async (req: Request, res: Response): Promise<void> => {
   try {
     const { message, isPublic = true } = req.body;
 
@@ -219,17 +200,17 @@ const addUpdate = async (req, res) => {
       return;
     }
 
-    const incident = await Incident.findById(req.params.id);
+    const incident = await IncidentModel.findById(req.params['id']);
     if (!incident) {
       return sendNotFound(res, 'Инцидент');
     }
 
     // Проверка прав на добавление обновлений
-    if (!isSupportOrAdmin(req.user)) {
+    if (!isSupportOrAdmin((req as any).user)) {
       return sendForbidden(res, 'Недостаточно прав для добавления обновлений');
     }
 
-    await incident.addUpdate(message, req.user._id, isPublic);
+    await incident.addUpdate(message, (req as any).user._id, isPublic);
     await incident.populate('updates.author', 'username');
 
     // Возвращаем только добавленное обновление
@@ -240,7 +221,7 @@ const addUpdate = async (req, res) => {
     return sendCreated(res, newUpdate, 'Обновление добавлено');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка добавления обновления:', 'Ошибка при добавлении обновления');
+    handleError(res, error as Error, 'Ошибка добавления обновления:', 'Ошибка при добавлении обновления');
   }
 };
 
@@ -248,26 +229,26 @@ const addUpdate = async (req, res) => {
  * Удаление инцидента (только для администраторов)
  * DELETE /api/incidents/:id
  */
-const deleteIncident = async (req, res) => {
+export const deleteIncident = async (req: Request, res: Response): Promise<void> => {
   try {
-    const incident = await Incident.findById(req.params.id);
+    const incident = await IncidentModel.findById(req.params['id']);
     if (!incident) {
       return sendNotFound(res, 'Инцидент');
     }
 
     // Только администратор может удалять инциденты
-    if (!canDeleteResource(req.user)) {
+    if (!canDeleteResource((req as any).user)) {
       return sendForbidden(res, 'Только администратор может удалять инциденты');
     }
 
-    await Incident.findByIdAndDelete(req.params.id);
+    await IncidentModel.findByIdAndDelete(req.params['id']);
 
-    console.log(`✅ Инцидент ${incident.incidentNumber} удален администратором ${req.user.username}`);
+    console.log(`✅ Инцидент ${incident.incidentNumber} удален администратором ${(req as any).user.username}`);
 
     return sendSuccess(res, null, 'Инцидент успешно удален');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка удаления инцидента:', 'Ошибка при удалении инцидента');
+    handleError(res, error as Error, 'Ошибка удаления инцидента:', 'Ошибка при удалении инцидента');
   }
 };
 
@@ -275,28 +256,17 @@ const deleteIncident = async (req, res) => {
  * Получение статистики по инцидентам
  * GET /api/incidents/stats
  */
-const getIncidentsStats = async (req, res) => {
+export const getIncidentsStats = async (req: Request, res: Response): Promise<void> => {
   try {
     const { period } = req.query;
     
     // Построение фильтров по периоду
-    const filter = addPeriodFilter({}, period, 'detectedAt');
-    const stats = await Incident.getStats(filter);
+    const filter = addPeriodFilter({}, period as string, 'createdAt');
+    const stats = await IncidentModel.getStats(filter);
 
     return sendSuccess(res, stats);
 
   } catch (error) {
-    handleError(res, error, 'Ошибка получения статистики:', 'Ошибка при получении статистики');
+    handleError(res, error as Error, 'Ошибка получения статистики:', 'Ошибка при получении статистики');
   }
-};
-
-module.exports = {
-  getIncidents,
-  getIncidentById,
-  createIncident,
-  updateIncident,
-  changeIncidentStatus,
-  addUpdate,
-  deleteIncident,
-  getIncidentsStats
 };

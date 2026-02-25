@@ -5,11 +5,12 @@
  * ВСЕ ДАННЫЕ ХРАНЯТСЯ В СЕССИИ, НЕ В LOCALSTORAGE
  */
 
-const express = require('express');
-const router = express.Router();
-const { register, login, logout, getStatus, getMe } = require('../controllers/authController');
+import express from 'express';
+import { register, login, logout, getStatus, getMe } from '../controllers/authController';
 const { validateRegister, validateLogin } = require('../validators/authValidator');
 const { authenticate } = require('../middleware/auth');
+
+const router = express.Router();
 
 /**
  * POST /api/auth/register
@@ -56,4 +57,4 @@ router.get('/status', getStatus);
  */
 router.get('/me', authenticate, getMe);
 
-module.exports = router;
+export default router;

@@ -3,7 +3,7 @@
  * Использует Joi для строгой проверки данных
  */
 
-const { body } = require('express-validator');
+import { body } from 'express-validator';
 
 /**
  * Валидация данных регистрации
@@ -47,7 +47,7 @@ const validateLogin = [
     .withMessage('Пароль обязателен')
 ];
 
-module.exports = {
+export {
   validateRegister,
   validateLogin
 };

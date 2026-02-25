@@ -2,14 +2,14 @@
  * Конфигурация подключения к базе данных
  */
 
-const mongoose = require('mongoose');
+import mongoose from 'mongoose';
 
 /**
  * Подключение к MongoDB
  */
 const connectDB = async () => {
   try {
-    const mongoURI = process.env.MONGODB_URI || 'mongodb://localhost:27017/service-desk';
+    const mongoURI = process.env['MONGODB_URI'] || 'mongodb://localhost:27017/service-desk';
     
     const options = {
       maxPoolSize: 10, // Максимум 10 подключений в пуле
@@ -39,10 +39,10 @@ const connectDB = async () => {
     });
 
     return conn;
-  } catch (error) {
+  } catch (error: any) {
     console.error('❌ Ошибка подключения к MongoDB:', error.message);
     process.exit(1);
   }
 };
 
-module.exports = connectDB;
+export default connectDB;

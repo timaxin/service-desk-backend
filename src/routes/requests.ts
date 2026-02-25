@@ -2,9 +2,8 @@
  * Маршруты для работы с запросами Service Desk
  */
 
-const express = require('express');
-const router = express.Router();
-const {
+import express from 'express';
+import {
   getRequests,
   getRequestById,
   createRequest,
@@ -13,9 +12,11 @@ const {
   addComment,
   deleteRequest,
   getRequestsStats
-} = require('../controllers/requestController');
+} from '../controllers/requestController';
 const { authenticate, requireSupport } = require('../middleware/auth');
 const { validateRequest, validateStatusChange, validateComment } = require('../validators/requestValidator');
+
+const router = express.Router();
 
 /**
  * GET /api/requests
@@ -48,9 +49,9 @@ router.post('/', authenticate, validateRequest, createRequest);
 /**
  * PUT /api/requests/:id
  * Обновление запроса
- * Требуется аутентификация
+ * Требуется аутентификация и права на редактирование
  */
-router.put('/:id', authenticate, validateRequest, updateRequest);
+router.put('/:id', authenticate, updateRequest);
 
 /**
  * PATCH /api/requests/:id/status
@@ -73,4 +74,4 @@ router.post('/:id/comments', authenticate, validateComment, addComment);
  */
 router.delete('/:id', authenticate, requireSupport, deleteRequest);
 
-module.exports = router;
+export default router;

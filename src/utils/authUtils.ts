@@ -2,13 +2,15 @@
  * Утилиты для проверки прав доступа и аутентификации
  */
 
+import { UserRole, IUser } from '../types';
+
 /**
  * Проверяет, имеет ли пользователь одну из указанных ролей
- * @param {Object} user - Объект пользователя
- * @param {Array|string} allowedRoles - Допустимые роли
- * @returns {boolean} - true если пользователь имеет доступ
+ * @param user - Объект пользователя
+ * @param allowedRoles - Допустимые роли
+ * @returns true если пользователь имеет доступ
  */
-const hasRole = (user, allowedRoles) => {
+export const hasRole = (user: IUser | null | undefined, allowedRoles: UserRole | UserRole[]): boolean => {
   if (!user || !user.role) return false;
   
   const roles = Array.isArray(allowedRoles) ? allowedRoles : [allowedRoles];
@@ -17,29 +19,29 @@ const hasRole = (user, allowedRoles) => {
 
 /**
  * Проверяет, является ли пользователь администратором
- * @param {Object} user - Объект пользователя
- * @returns {boolean} - true если пользователь администратор
+ * @param user - Объект пользователя
+ * @returns true если пользователь администратор
  */
-const isAdmin = (user) => {
+export const isAdmin = (user: IUser | null | undefined): boolean => {
   return hasRole(user, 'admin');
 };
 
 /**
  * Проверяет, является ли пользователь сотрудником поддержки или администратором
- * @param {Object} user - Объект пользователя
- * @returns {boolean} - true если пользователь support или admin
+ * @param user - Объект пользователя
+ * @returns true если пользователь support или admin
  */
-const isSupportOrAdmin = (user) => {
+export const isSupportOrAdmin = (user: IUser | null | undefined): boolean => {
   return hasRole(user, ['support', 'admin']);
 };
 
 /**
  * Проверяет, может ли пользователь редактировать ресурс
- * @param {Object} user - Объект пользователя
- * @param {string} resourceOwnerId - ID владельца ресурса
- * @returns {boolean} - true если пользователь может редактировать
+ * @param user - Объект пользователя
+ * @param resourceOwnerId - ID владельца ресурса
+ * @returns true если пользователь может редактировать
  */
-const canEditResource = (user, resourceOwnerId) => {
+export const canEditResource = (user: IUser | null | undefined, resourceOwnerId: string): boolean => {
   if (!user) return false;
   
   // Администратор может редактировать всё
@@ -54,11 +56,11 @@ const canEditResource = (user, resourceOwnerId) => {
 
 /**
  * Проверяет, может ли пользователь изменять статус ресурса
- * @param {Object} user - Объект пользователя
- * @param {string} resourceOwnerId - ID владельца ресурса
- * @returns {boolean} - true если пользователь может изменять статус
+ * @param user - Объект пользователя
+ * @param resourceOwnerId - ID владельца ресурса
+ * @returns true если пользователь может изменять статус
  */
-const canChangeStatus = (user, resourceOwnerId) => {
+export const canChangeStatus = (user: IUser | null | undefined, resourceOwnerId: string): boolean => {
   if (!user) return false;
   
   // Администратор и support могут изменять любой статус
@@ -70,29 +72,29 @@ const canChangeStatus = (user, resourceOwnerId) => {
 
 /**
  * Проверяет, может ли пользователь добавлять внутренние комментарии
- * @param {Object} user - Объект пользователя
- * @returns {boolean} - true если пользователь может добавлять внутренние комментарии
+ * @param user - Объект пользователя
+ * @returns true если пользователь может добавлять внутренние комментарии
  */
-const canAddInternalComments = (user) => {
+export const canAddInternalComments = (user: IUser | null | undefined): boolean => {
   return isSupportOrAdmin(user);
 };
 
 /**
  * Проверяет, может ли пользователь удалять ресурс
- * @param {Object} user - Объект пользователя
- * @returns {boolean} - true если пользователь может удалять
+ * @param user - Объект пользователя
+ * @returns true если пользователь может удалять
  */
-const canDeleteResource = (user) => {
+export const canDeleteResource = (user: IUser | null | undefined): boolean => {
   return isAdmin(user);
 };
 
 /**
  * Middleware для проверки роли пользователя
- * @param {Array|string} allowedRoles - Допустимые роли
- * @returns {Function} - Express middleware
+ * @param allowedRoles - Допустимые роли
+ * @returns Express middleware
  */
-const requireRole = (allowedRoles) => {
-  return (req, res, next) => {
+export const requireRole = (allowedRoles: UserRole | UserRole[]) => {
+  return (req: any, res: any, next: any) => {
     if (!hasRole(req.user, allowedRoles)) {
       return res.status(403).json({
         success: false,
@@ -105,45 +107,30 @@ const requireRole = (allowedRoles) => {
 
 /**
  * Middleware для проверки администраторских прав
- * @returns {Function} - Express middleware
+ * @returns Express middleware
  */
-const requireAdmin = requireRole('admin');
+export const requireAdmin = requireRole('admin');
 
 /**
  * Middleware для проверки прав support или admin
- * @returns {Function} - Express middleware
+ * @returns Express middleware
  */
-const requireSupportOrAdmin = requireRole(['support', 'admin']);
+export const requireSupportOrAdmin = requireRole(['support', 'admin']);
 
 /**
  * Проверяет, авторизован ли пользователь
- * @param {Object} req - Express request объект
- * @returns {boolean} - true если пользователь авторизован
+ * @param req - Express request объект
+ * @returns true если пользователь авторизован
  */
-const isAuthenticated = (req) => {
+export const isAuthenticated = (req: any): boolean => {
   return req.session && req.session.user;
 };
 
 /**
  * Получает ID текущего пользователя из сессии
- * @param {Object} req - Express request объект
- * @returns {string|null} - ID пользователя или null
+ * @param req - Express request объект
+ * @returns ID пользователя или null
  */
-const getCurrentUserId = (req) => {
+export const getCurrentUserId = (req: any): string | null => {
   return isAuthenticated(req) ? req.session.user.id : null;
-};
-
-module.exports = {
-  hasRole,
-  isAdmin,
-  isSupportOrAdmin,
-  canEditResource,
-  canChangeStatus,
-  canAddInternalComments,
-  canDeleteResource,
-  requireRole,
-  requireAdmin,
-  requireSupportOrAdmin,
-  isAuthenticated,
-  getCurrentUserId
 };

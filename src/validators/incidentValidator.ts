@@ -2,7 +2,7 @@
  * Валидаторы для маршрутов инцидентов
  */
 
-const { body } = require('express-validator');
+import { body } from 'express-validator';
 
 /**
  * Валидация данных инцидента
@@ -71,7 +71,7 @@ const validateUpdate = [
     .withMessage('isPublic должно быть булевым значением')
 ];
 
-module.exports = {
+export {
   validateIncident,
   validateIncidentStatus,
   validateUpdate

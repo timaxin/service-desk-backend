@@ -2,9 +2,8 @@
  * Маршруты для работы с инцидентами Service Desk
  */
 
-const express = require('express');
-const router = express.Router();
-const {
+import express from 'express';
+import {
   getIncidents,
   getIncidentById,
   createIncident,
@@ -13,9 +12,11 @@ const {
   addUpdate,
   deleteIncident,
   getIncidentsStats
-} = require('../controllers/incidentController');
+} from '../controllers/incidentController';
 const { authenticate, requireSupport } = require('../middleware/auth');
 const { validateIncident, validateIncidentStatus, validateUpdate } = require('../validators/incidentValidator');
+
+const router = express.Router();
 
 /**
  * GET /api/incidents
@@ -50,7 +51,7 @@ router.post('/', authenticate, requireSupport, validateIncident, createIncident)
  * Обновление инцидента
  * Требуются права поддержки или администратора
  */
-router.put('/:id', authenticate, requireSupport, validateIncident, updateIncident);
+router.put('/:id', authenticate, requireSupport, validateUpdate, updateIncident);
 
 /**
  * PATCH /api/incidents/:id/status
@@ -64,7 +65,7 @@ router.patch('/:id/status', authenticate, requireSupport, validateIncidentStatus
  * Добавление обновления к инциденту
  * Требуются права поддержки или администратора
  */
-router.post('/:id/updates', authenticate, requireSupport, validateUpdate, addUpdate);
+router.post('/:id/updates', authenticate, requireSupport, addUpdate);
 
 /**
  * DELETE /api/incidents/:id
@@ -73,4 +74,4 @@ router.post('/:id/updates', authenticate, requireSupport, validateUpdate, addUpd
  */
 router.delete('/:id', authenticate, requireSupport, deleteIncident);
 
-module.exports = router;
+export default router;

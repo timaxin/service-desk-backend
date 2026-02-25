@@ -6,15 +6,19 @@
  * Включает CSRF защиту и rate limiting
  */
 
-const express = require('express');
-const session = require('express-session');
-const mongoose = require('mongoose');
-const cors = require('cors');
-const helmet = require('helmet');
-const morgan = require('morgan');
-const compression = require('compression');
-const rateLimit = require('express-rate-limit');
-require('dotenv').config();
+import express from 'express';
+import session from 'express-session';
+import mongoose from 'mongoose';
+import cors from 'cors';
+import helmet from 'helmet';
+import morgan from 'morgan';
+import compression from 'compression';
+import rateLimit from 'express-rate-limit';
+import dotenv from 'dotenv';
+import { Request, Response, NextFunction } from 'express';
+
+// Загрузка переменных окружения
+dotenv.config();
 
 // Импорт маршрутов
 const authRoutes = require('./routes/auth');
@@ -73,7 +77,7 @@ app.use('/api/requests', requestRoutes);
 app.use('/api/incidents', incidentRoutes);
 
 // Health check endpoint
-app.get('/api/health', (req, res) => {
+app.get('/api/health', (req: Request, res: Response) => {
   res.json({ 
     status: 'OK', 
     timestamp: new Date().toISOString(),
@@ -82,7 +86,7 @@ app.get('/api/health', (req, res) => {
 });
 
 // Обработка ошибок
-app.use((err, req, res, next) => {
+app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   console.error(err.stack);
   res.status(500).json({ 
     error: 'Внутренняя ошибка сервера',
@@ -91,7 +95,7 @@ app.use((err, req, res, next) => {
 });
 
 // 404 обработчик
-app.use('*', (req, res) => {
+app.use('*', (req: Request, res: Response) => {
   res.status(404).json({ error: 'Маршрут не найден' });
 });
 
@@ -102,4 +106,4 @@ app.listen(PORT, () => {
   console.log('Используется безопасная аутентификация через сессии');
 });
 
-module.exports = app;
+export default app;

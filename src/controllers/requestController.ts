@@ -2,24 +2,27 @@
  * Контроллер для работы с запросами Service Desk
  */
 
-const Request = require('../models/Request');
-const { handleValidationErrors, validateRequiredField, validateEnum } = require('../utils/validationUtils');
-const { sendSuccess, sendSuccessWithPagination, sendCreated, sendNotFound, sendForbidden, handleError } = require('../utils/responseUtils');
-const { buildFilter, addTextSearch, buildSort, buildPaginationOptions, buildPaginationResponse, addPeriodFilter, executePaginatedQuery } = require('../utils/queryUtils');
-const { canEditResource, canChangeStatus, canAddInternalComments, canDeleteResource } = require('../utils/authUtils');
+import { Response, Request } from 'express';
+import { AuthenticatedRequest } from '../middleware/auth';
+// Временно импортируем Request как any, так как модели еще не переписаны на TypeScript
+const RequestModel = require('../models/Request');
+import { handleValidationErrors, validateRequiredField, validateEnum } from '../utils/validationUtils';
+import { sendSuccess, sendSuccessWithPagination, sendCreated, sendNotFound, sendForbidden, handleError } from '../utils/responseUtils';
+import { buildFilter, addTextSearch, buildSort, buildPaginationOptions, buildPaginationResponse, addPeriodFilter, executePaginatedQuery } from '../utils/queryUtils';
+import { canEditResource, canChangeStatus, canAddInternalComments, canDeleteResource } from '../utils/authUtils';
 
 /**
  * Получение списка запросов с пагинацией и фильтрацией
  * GET /api/requests
  */
-const getRequests = async (req, res) => {
+export const getRequests = async (req: Request, res: Response): Promise<void> => {
   try {
     const query = req.query;
     
     // Построение фильтров
     const filter = buildFilter(query, ['status', 'priority', 'category', 'assignedTo', 'createdBy']);
-    const filterWithSearch = addTextSearch(filter, query.search, ['title', 'description']);
-    const sort = buildSort(query.sortBy, query.sortOrder);
+    const filterWithSearch = addTextSearch(filter, query['search'] as string, ['title', 'description']);
+    const sort = buildSort(query['sortBy'] as string, query['sortOrder'] as 'asc' | 'desc' | undefined);
     const paginationOptions = buildPaginationOptions(query);
 
     // Выполнение запроса с пагинацией
@@ -40,7 +43,7 @@ const getRequests = async (req, res) => {
     return sendSuccessWithPagination(res, requests, pagination);
 
   } catch (error) {
-    handleError(res, error, 'Ошибка получения запросов:', 'Ошибка при получении запросов');
+    handleError(res, error as Error, 'Ошибка получения запросов:', 'Ошибка при получении запросов');
   }
 };
 
@@ -48,9 +51,9 @@ const getRequests = async (req, res) => {
  * Получение одного запроса по ID
  * GET /api/requests/:id
  */
-const getRequestById = async (req, res) => {
+export const getRequestById = async (req: Request, res: Response): Promise<void> => {
   try {
-    const request = await Request.findById(req.params.id)
+    const request = await RequestModel.findById(req.params['id'])
       .populate('createdBy', 'username email')
       .populate('assignedTo', 'username email')
       .populate('comments.author', 'username')
@@ -63,7 +66,7 @@ const getRequestById = async (req, res) => {
     return sendSuccess(res, request);
 
   } catch (error) {
-    handleError(res, error, 'Ошибка получения запроса:', 'Ошибка при получении запроса');
+    handleError(res, error as Error, 'Ошибка получения запроса:', 'Ошибка при получении запроса');
   }
 };
 
@@ -71,32 +74,32 @@ const getRequestById = async (req, res) => {
  * Создание нового запроса
  * POST /api/requests
  */
-const createRequest = async (req, res) => {
+export const createRequest = async (req: Request, res: Response): Promise<void> => {
   try {
     if (!handleValidationErrors(req, res)) return;
 
-    const { title, description, category, priority, tags } = req.body;
+    const { title, description, category, priority, tags = [] } = req.body;
 
-    const request = new Request({
+    const newRequest = new RequestModel({
       title,
       description,
       category,
       priority,
-      tags: tags || [],
-      createdBy: req.user._id // Из middleware аутентификации
+      tags,
+      createdBy: (req as any).user as any // Из middleware аутентификации
     });
 
-    await request.save();
+    await newRequest.save();
 
     // Заполняем данные пользователя для ответа
-    await request.populate('createdBy', 'username email');
+    await newRequest.populate('createdBy', 'username email');
 
-    console.log(`✅ Создан новый запрос #${request._id} пользователем ${req.user.username}`);
+    console.log(`✅ Создан новый запрос #${newRequest._id} пользователем ${(req as any).user.username}`);
 
-    return sendCreated(res, request, 'Запрос успешно создан');
+    return sendCreated(res, newRequest, 'Запрос успешно создан');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка создания запроса:', 'Ошибка при создании запроса');
+    handleError(res, error as Error, 'Ошибка создания запроса:', 'Ошибка при создании запроса');
   }
 };
 
@@ -104,19 +107,18 @@ const createRequest = async (req, res) => {
  * Обновление запроса
  * PUT /api/requests/:id
  */
-const updateRequest = async (req, res) => {
+export const updateRequest = async (req: Request, res: Response): Promise<void> => {
   try {
     if (!handleValidationErrors(req, res)) return;
 
     const { title, description, category, priority, tags, assignedTo } = req.body;
-
-    const request = await Request.findById(req.params.id);
+    const request = await RequestModel.findById(req.params['id']);
     if (!request) {
       return sendNotFound(res, 'Запрос');
     }
 
     // Проверка прав на редактирование
-    if (!canEditResource(req.user, request.createdBy)) {
+    if (!canEditResource((req as any).user, request.createdBy)) {
       return sendForbidden(res, 'Недостаточно прав для редактирования запроса');
     }
 
@@ -126,19 +128,19 @@ const updateRequest = async (req, res) => {
     if (category) request.category = category;
     if (priority) request.priority = priority;
     if (tags) request.tags = tags;
-    if (assignedTo && (req.user.role === 'admin' || req.user.role === 'support')) {
+    if (assignedTo && ((req as any).user.role === 'admin' || (req as any).user.role === 'support')) {
       request.assignedTo = assignedTo;
     }
 
     await request.save();
     await request.populate('createdBy assignedTo', 'username email');
 
-    console.log(`✅ Запрос #${request._id} обновлен пользователем ${req.user.username}`);
+    console.log(`✅ Запрос #${request._id} обновлен пользователем ${(req as any).user.username}`);
 
     return sendSuccess(res, request, 'Запрос успешно обновлен');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка обновления запроса:', 'Ошибка при обновлении запроса');
+    handleError(res, error as Error, 'Ошибка обновления запроса:', 'Ошибка при обновлении запроса');
   }
 };
 
@@ -146,7 +148,7 @@ const updateRequest = async (req, res) => {
  * Изменение статуса запроса
  * PATCH /api/requests/:id/status
  */
-const changeRequestStatus = async (req, res) => {
+export const changeRequestStatus = async (req: Request, res: Response): Promise<void> => {
   try {
     const { status, comment } = req.body;
 
@@ -154,18 +156,18 @@ const changeRequestStatus = async (req, res) => {
       return;
     }
 
-    const request = await Request.findById(req.params.id);
+    const request = await RequestModel.findById(req.params['id']);
     if (!request) {
       return sendNotFound(res, 'Запрос');
     }
 
     // Проверка прав на изменение статуса
-    if (!canChangeStatus(req.user, request.createdBy)) {
+    if (!canChangeStatus((req as any).user, request.createdBy)) {
       return sendForbidden(res, 'Недостаточно прав для изменения статуса');
     }
 
     const oldStatus = request.status;
-    await request.changeStatus(status, req.user._id, comment);
+    await request.changeStatus(status, (req as any).user as any, comment);
     await request.populate('statusHistory.changedBy', 'username');
 
     console.log(`✅ Статус запроса #${request._id} изменен с ${oldStatus} на ${status}`);
@@ -173,7 +175,7 @@ const changeRequestStatus = async (req, res) => {
     return sendSuccess(res, request, 'Статус успешно изменен');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка изменения статуса:', 'Ошибка при изменении статуса');
+    handleError(res, error as Error, 'Ошибка изменения статуса:', 'Ошибка при изменении статуса');
   }
 };
 
@@ -181,7 +183,7 @@ const changeRequestStatus = async (req, res) => {
  * Добавление комментария к запросу
  * POST /api/requests/:id/comments
  */
-const addComment = async (req, res) => {
+export const addComment = async (req: Request, res: Response): Promise<void> => {
   try {
     const { text, isInternal = false } = req.body;
 
@@ -189,17 +191,17 @@ const addComment = async (req, res) => {
       return;
     }
 
-    const request = await Request.findById(req.params.id);
+    const request = await RequestModel.findById(req.params['id']);
     if (!request) {
       return sendNotFound(res, 'Запрос');
     }
 
     // Проверка прав на добавление внутренних комментариев
-    if (isInternal && !canAddInternalComments(req.user)) {
+    if (isInternal && !canAddInternalComments((req as any).user)) {
       return sendForbidden(res, 'Недостаточно прав для добавления внутренних комментариев');
     }
 
-    await request.addComment(text, req.user._id, isInternal);
+    await request.addComment(text, (req as any).user as any, isInternal);
     await request.populate('comments.author', 'username');
 
     // Возвращаем только добавленный комментарий
@@ -210,7 +212,7 @@ const addComment = async (req, res) => {
     return sendCreated(res, newComment, 'Комментарий добавлен');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка добавления комментария:', 'Ошибка при добавлении комментария');
+    handleError(res, error as Error, 'Ошибка добавления комментария:', 'Ошибка при добавлении комментария');
   }
 };
 
@@ -218,26 +220,26 @@ const addComment = async (req, res) => {
  * Удаление запроса (только для администраторов)
  * DELETE /api/requests/:id
  */
-const deleteRequest = async (req, res) => {
+export const deleteRequest = async (req: Request, res: Response): Promise<void> => {
   try {
-    const request = await Request.findById(req.params.id);
+    const request = await RequestModel.findById(req.params['id']);
     if (!request) {
       return sendNotFound(res, 'Запрос');
     }
 
     // Только администратор может удалять запросы
-    if (!canDeleteResource(req.user)) {
+    if (!canDeleteResource((req as any).user)) {
       return sendForbidden(res, 'Только администратор может удалять запросы');
     }
 
-    await Request.findByIdAndDelete(req.params.id);
+    await RequestModel.findByIdAndDelete(req.params['id']);
 
-    console.log(`✅ Запрос #${request._id} удален администратором ${req.user.username}`);
+    console.log(`✅ Запрос #${request._id} удален администратором ${(req as any).user.username}`);
 
     return sendSuccess(res, null, 'Запрос успешно удален');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка удаления запроса:', 'Ошибка при удалении запроса');
+    handleError(res, error as Error, 'Ошибка удаления запроса:', 'Ошибка при удалении запроса');
   }
 };
 
@@ -245,28 +247,17 @@ const deleteRequest = async (req, res) => {
  * Получение статистики по запросам
  * GET /api/requests/stats
  */
-const getRequestsStats = async (req, res) => {
+export const getRequestsStats = async (req: Request, res: Response): Promise<void> => {
   try {
     const { period } = req.query;
     
     // Построение фильтров по периоду
-    const filter = addPeriodFilter({}, period, 'createdAt');
-    const stats = await Request.getStats(filter);
+    const filter = addPeriodFilter({}, period as string, 'createdAt');
+    const stats = await RequestModel.getStats(filter);
 
     return sendSuccess(res, stats);
 
   } catch (error) {
-    handleError(res, error, 'Ошибка получения статистики:', 'Ошибка при получении статистики');
+    handleError(res, error as Error, 'Ошибка получения статистики:', 'Ошибка при получении статистики');
   }
-};
-
-module.exports = {
-  getRequests,
-  getRequestById,
-  createRequest,
-  updateRequest,
-  changeRequestStatus,
-  addComment,
-  deleteRequest,
-  getRequestsStats
 };

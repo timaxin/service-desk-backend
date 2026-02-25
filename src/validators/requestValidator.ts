@@ -2,7 +2,7 @@
  * Валидаторы для маршрутов запросов
  */
 
-const { body } = require('express-validator');
+import { body } from 'express-validator';
 
 /**
  * Валидация данных запроса
@@ -63,7 +63,7 @@ const validateComment = [
     .withMessage('isInternal должно быть булевым значением')
 ];
 
-module.exports = {
+export {
   validateRequest,
   validateStatusChange,
   validateComment

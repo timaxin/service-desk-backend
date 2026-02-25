@@ -5,32 +5,36 @@
  * Не хранит токены в localStorage
  */
 
-const User = require('../models/User');
-const { handleValidationErrors } = require('../utils/validationUtils');
-const { sendSuccess, sendCreated, sendUnauthorized, sendServerError, handleError } = require('../utils/responseUtils');
-const { isAuthenticated } = require('../utils/authUtils');
+import { Response, Request } from 'express';
+import { AuthenticatedRequest } from '../middleware/auth';
+// Временно импортируем User как any, так как модели еще не переписаны на TypeScript
+const UserModel = require('../models/User');
+import { handleValidationErrors } from '../utils/validationUtils';
+import { sendSuccess, sendCreated, sendUnauthorized, sendServerError, handleError } from '../utils/responseUtils';
+import { isAuthenticated } from '../utils/authUtils';
+import { SafeUser } from '../types';
 
 /**
  * Регистрация нового пользователя
  * POST /api/auth/register
  */
-const register = async (req, res) => {
+export const register = async (req: Request, res: Response): Promise<void> => {
   try {
     if (!handleValidationErrors(req, res)) return;
 
     const { username, email, password, role } = req.body;
 
     // Проверка существования пользователя
-    const existingUser = await User.findOne({
+    const existingUserModel = await UserModel.findOne({
       $or: [{ email }, { username }]
     });
 
-    if (existingUser) {
+    if (existingUserModel) {
       return sendUnauthorized(res, 'Пользователь с таким email или именем уже существует');
     }
 
     // Создание нового пользователя
-    const user = new User({
+    const user = new UserModel({
       username,
       email,
       password, // Будет захеширован в pre-save middleware
@@ -40,22 +44,24 @@ const register = async (req, res) => {
     await user.save();
 
     // Сохранение данных в сессию
-    req.session.user = {
-      id: user._id,
-      username: user.username,
-      email: user.email,
-      role: user.role
-    };
+    if (req.session) {
+      req.session.user = {
+        id: user._id.toString(),
+        username: user.username,
+        email: user.email,
+        role: user.role
+      };
+    }
 
     console.log(`Пользователь ${username} зарегистрирован и авторизован через сессию`);
 
     return sendCreated(res, {
-      user: user.toSafeObject(),
+      user: user.toSafeObject() as SafeUser,
       sessionActive: true
     }, 'Регистрация успешна');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка регистрации:', 'Ошибка сервера при регистрации');
+    handleError(res, error as Error, 'Ошибка регистрации:', 'Ошибка сервера при регистрации');
   }
 };
 
@@ -63,14 +69,14 @@ const register = async (req, res) => {
  * Вход пользователя
  * POST /api/auth/login
  */
-const login = async (req, res) => {
+export const login = async (req: Request, res: Response): Promise<void> => {
   try {
     if (!handleValidationErrors(req, res)) return;
 
     const { email, password } = req.body;
 
     // Поиск пользователя с паролем
-    const user = await User.findByEmailWithPassword(email);
+    const user = await (UserModel as any).findByEmailWithPassword(email);
     if (!user) {
       return sendUnauthorized(res, 'Неверный email или пароль');
     }
@@ -91,22 +97,24 @@ const login = async (req, res) => {
     await user.save();
 
     // Сохранение данных в сессию
-    req.session.user = {
-      id: user._id,
-      username: user.username,
-      email: user.email,
-      role: user.role
-    };
+    if (req.session) {
+      req.session.user = {
+        id: user._id.toString(),
+        username: user.username,
+        email: user.email,
+        role: user.role
+      };
+    }
 
     console.log(`Пользователь ${user.username} вошел через сессию`);
 
     return sendSuccess(res, {
-      user: user.toSafeObject(),
+      user: user.toSafeObject() as SafeUser,
       sessionActive: true
     }, 'Вход успешен');
 
   } catch (error) {
-    handleError(res, error, 'Ошибка входа:', 'Ошибка сервера при входе');
+    handleError(res, error as Error, 'Ошибка входа:', 'Ошибка сервера при входе');
   }
 };
 
@@ -114,23 +122,27 @@ const login = async (req, res) => {
  * Выход пользователя
  * POST /api/auth/logout
  */
-const logout = async (req, res) => {
+export const logout = async (req: Request, res: Response): Promise<void> => {
   try {
     const username = req.session?.user?.username || 'неизвестный';
     
     // Уничтожение сессии
-    req.session.destroy((err) => {
-      if (err) {
-        console.error('Ошибка при уничтожении сессии:', err);
-        return sendServerError(res, 'Ошибка при выходе');
-      }
+    if (req.session) {
+      req.session.destroy((err: any) => {
+        if (err) {
+          console.error('Ошибка при уничтожении сессии:', err);
+          return sendServerError(res, 'Ошибка при выходе');
+        }
 
-      console.log(`Пользователь ${username} вышел из системы`);
+        console.log(`Пользователь ${username} вышел из системы`);
+        return sendSuccess(res, { sessionActive: false }, 'Выход выполнен успешно');
+      });
+    } else {
       return sendSuccess(res, { sessionActive: false }, 'Выход выполнен успешно');
-    });
+    }
 
   } catch (error) {
-    handleError(res, error, 'Ошибка выхода:', 'Ошибка сервера при выходе');
+    handleError(res, error as Error, 'Ошибка выхода:', 'Ошибка сервера при выходе');
   }
 };
 
@@ -138,7 +150,7 @@ const logout = async (req, res) => {
  * Проверка статуса аутентификации
  * GET /api/auth/status
  */
-const getStatus = (req, res) => {
+export const getStatus = (req: Request, res: Response): void => {
   if (isAuthenticated(req)) {
     return sendSuccess(res, {
       authenticated: true,
@@ -157,31 +169,26 @@ const getStatus = (req, res) => {
  * Получение данных текущего пользователя
  * GET /api/auth/me
  */
-const getMe = async (req, res) => {
+export const getMe = async (req: Request, res: Response): Promise<void> => {
   try {
     if (!isAuthenticated(req)) {
       return sendUnauthorized(res);
     }
 
-    const user = await User.findById(req.session.user.id);
+    const user = await UserModel.findById(req.session!.user.id);
     if (!user) {
-      req.session.destroy();
+      // Если пользователь не найден, очищаем сессию
+      if (req.session) {
+        req.session.destroy();
+      }
       return sendUnauthorized(res, 'Пользователь не найден');
     }
 
     return sendSuccess(res, {
-      user: user.toSafeObject()
+      user: user.toSafeObject() as SafeUser
     });
 
   } catch (error) {
-    handleError(res, error, 'Ошибка получения данных пользователя:', 'Ошибка сервера');
+    handleError(res, error as Error, 'Ошибка получения данных пользователя:', 'Ошибка сервера');
   }
-};
-
-module.exports = {
-  register,
-  login,
-  logout,
-  getStatus,
-  getMe
 };

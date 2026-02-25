@@ -4,14 +4,44 @@
  * Работает с сессиями, не с токенами в localStorage
  */
 
-const User = require('../models/User');
-const mongoose = require('mongoose');
+import { Request, Response, NextFunction } from 'express';
+import User, { IUser } from '../models/User';
+import mongoose from 'mongoose';
+
+export interface AuthenticatedRequest extends Request {
+  user: IUser;
+  session: any;
+}
+
+const requireAdminTyped = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+  if (!req.user.role || req.user.role !== 'admin') {
+    res.status(403).json({
+      success: false,
+      message: 'Требуются права администратора',
+      code: 'ADMIN_REQUIRED'
+    });
+    return;
+  }
+  next();
+};
+
+const requireSupportTyped = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+  if (!['admin', 'support'].includes(req.user.role)) {
+    res.status(403).json({
+      success: false,
+      message: 'Требуются права поддержки или администратора',
+      code: 'SUPPORT_REQUIRED'
+    });
+    return;
+  }
+  next();
+};
 
 /**
  * Проверка авторизации пользователя
  * Использует сессию вместо JWT токенов
  */
-const authenticate = async (req, res, next) => {
+const authenticate = async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void | Response> => {
   try {
     // Проверяем наличие сессии и пользователя в ней
     if (!req.session || !req.session.user) {
@@ -59,37 +89,9 @@ const authenticate = async (req, res, next) => {
 };
 
 /**
- * Проверка прав администратора
- */
-const requireAdmin = (req, res, next) => {
-  if (!req.user || !req.user.role || req.user.role !== 'admin') {
-    return res.status(403).json({
-      success: false,
-      message: 'Требуются права администратора',
-      code: 'ADMIN_REQUIRED'
-    });
-  }
-  next();
-};
-
-/**
- * Проверка прав поддержки или администратора
- */
-const requireSupport = (req, res, next) => {
-  if (!req.user || !req.user.role || !['admin', 'support'].includes(req.user.role)) {
-    return res.status(403).json({
-      success: false,
-      message: 'Требуются права поддержки или администратора',
-      code: 'SUPPORT_REQUIRED'
-    });
-  }
-  next();
-};
-
-/**
  * Опциональная аутентификация - не блокирует запрос если нет сессии
  */
-const optionalAuth = async (req, res, next) => {
+const optionalAuth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => {
   try {
     if (req.session && req.session.user) {
       const userId = req.session.user.id;
@@ -107,9 +109,9 @@ const optionalAuth = async (req, res, next) => {
   }
 };
 
-module.exports = {
+export {
   authenticate,
-  requireAdmin,
-  requireSupport,
+  requireAdminTyped as requireAdmin,
+  requireSupportTyped as requireSupport,
   optionalAuth
 };
