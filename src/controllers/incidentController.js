@@ -3,7 +3,10 @@
  */
 
 const Incident = require('../models/Incident');
-const { validationResult } = require('express-validator');
+const { handleValidationErrors, validateRequiredField, validateEnum } = require('../utils/validationUtils');
+const { sendSuccess, sendSuccessWithPagination, sendCreated, sendNotFound, sendForbidden, handleError } = require('../utils/responseUtils');
+const { buildFilter, addTextSearch, buildSort, buildPaginationOptions, buildPaginationResponse, addPeriodFilter, executePaginatedQuery } = require('../utils/queryUtils');
+const { isSupportOrAdmin, canDeleteResource } = require('../utils/authUtils');
 
 /**
  * Получение списка инцидентов с пагинацией и фильтрацией
@@ -11,71 +14,34 @@ const { validationResult } = require('express-validator');
  */
 const getIncidents = async (req, res) => {
   try {
-    const {
-      page = 1,
-      limit = 10,
-      status,
-      severity,
-      type,
-      assignedTo,
-      createdBy,
-      search,
-      sortBy = 'detectedAt',
-      sortOrder = 'desc'
-    } = req.query;
-
+    const query = req.query;
+    
     // Построение фильтров
-    const filter = {};
-    
-    if (status) filter.status = status;
-    if (severity) filter.severity = severity;
-    if (type) filter.type = type;
-    if (assignedTo) filter.assignedTo = assignedTo;
-    if (createdBy) filter.createdBy = createdBy;
-    
-    // Поиск по тексту
-    if (search) {
-      filter.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
-        { incidentNumber: { $regex: search, $options: 'i' } }
-      ];
-    }
-
-    // Построение сортировки
-    const sort = {};
-    sort[sortBy] = sortOrder === 'desc' ? -1 : 1;
+    const filter = buildFilter(query, ['status', 'severity', 'type', 'assignedTo', 'createdBy']);
+    const filterWithSearch = addTextSearch(filter, query.search, ['title', 'description', 'incidentNumber']);
+    const sort = buildSort(query.sortBy, query.sortOrder);
+    const paginationOptions = buildPaginationOptions(query);
 
     // Выполнение запроса с пагинацией
-    const incidents = await Incident.find(filter)
-      .populate('createdBy', 'username email')
-      .populate('assignedTo', 'username email')
-      .populate('responseTeam', 'username email')
-      .populate('updates.author', 'username')
-      .sort(sort)
-      .limit(limit * 1)
-      .skip((page - 1) * limit);
+    const { data: incidents, total } = await executePaginatedQuery(
+      Incident,
+      filterWithSearch,
+      sort,
+      paginationOptions,
+      [
+        { path: 'createdBy', select: 'username email' },
+        { path: 'assignedTo', select: 'username email' },
+        { path: 'responseTeam', select: 'username email' },
+        { path: 'updates.author', select: 'username' }
+      ]
+    );
 
-    // Получение общего количества для пагинации
-    const total = await Incident.countDocuments(filter);
+    const pagination = buildPaginationResponse(total, paginationOptions.page, paginationOptions.limit);
 
-    res.json({
-      success: true,
-      data: incidents,
-      pagination: {
-        current: parseInt(page),
-        pages: Math.ceil(total / limit),
-        total,
-        limit: parseInt(limit)
-      }
-    });
+    return sendSuccessWithPagination(res, incidents, pagination);
 
   } catch (error) {
-    console.error('Ошибка получения инцидентов:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при получении инцидентов'
-    });
+    handleError(res, error, 'Ошибка получения инцидентов:', 'Ошибка при получении инцидентов');
   }
 };
 
@@ -94,23 +60,13 @@ const getIncidentById = async (req, res) => {
       .populate('relatedRequests', 'title status');
 
     if (!incident) {
-      return res.status(404).json({
-        success: false,
-        message: 'Инцидент не найден'
-      });
+      return sendNotFound(res, 'Инцидент');
     }
 
-    res.json({
-      success: true,
-      data: incident
-    });
+    return sendSuccess(res, incident);
 
   } catch (error) {
-    console.error('Ошибка получения инцидента:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при получении инцидента'
-    });
+    handleError(res, error, 'Ошибка получения инцидента:', 'Ошибка при получении инцидента');
   }
 };
 
@@ -120,14 +76,7 @@ const getIncidentById = async (req, res) => {
  */
 const createIncident = async (req, res) => {
   try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Ошибка валидации',
-        errors: errors.array()
-      });
-    }
+    if (!handleValidationErrors(req, res)) return;
 
     const {
       title,
@@ -157,18 +106,10 @@ const createIncident = async (req, res) => {
 
     console.log(`✅ Создан новый инцидент ${incident.incidentNumber} пользователем ${req.user.username}`);
 
-    res.status(201).json({
-      success: true,
-      message: 'Инцидент успешно создан',
-      data: incident
-    });
+    return sendCreated(res, incident, 'Инцидент успешно создан');
 
   } catch (error) {
-    console.error('Ошибка создания инцидента:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при создании инцидента'
-    });
+    handleError(res, error, 'Ошибка создания инцидента:', 'Ошибка при создании инцидента');
   }
 };
 
@@ -178,14 +119,7 @@ const createIncident = async (req, res) => {
  */
 const updateIncident = async (req, res) => {
   try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Ошибка валидации',
-        errors: errors.array()
-      });
-    }
+    if (!handleValidationErrors(req, res)) return;
 
     const {
       title,
@@ -204,18 +138,12 @@ const updateIncident = async (req, res) => {
 
     const incident = await Incident.findById(req.params.id);
     if (!incident) {
-      return res.status(404).json({
-        success: false,
-        message: 'Инцидент не найден'
-      });
+      return sendNotFound(res, 'Инцидент');
     }
 
     // Проверка прав на редактирование
-    if (!['admin', 'support'].includes(req.user.role)) {
-      return res.status(403).json({
-        success: false,
-        message: 'Недостаточно прав для редактирования инцидента'
-      });
+    if (!isSupportOrAdmin(req.user)) {
+      return sendForbidden(res, 'Недостаточно прав для редактирования инцидента');
     }
 
     // Обновление полей
@@ -237,18 +165,10 @@ const updateIncident = async (req, res) => {
 
     console.log(`✅ Инцидент ${incident.incidentNumber} обновлен пользователем ${req.user.username}`);
 
-    res.json({
-      success: true,
-      message: 'Инцидент успешно обновлен',
-      data: incident
-    });
+    return sendSuccess(res, incident, 'Инцидент успешно обновлен');
 
   } catch (error) {
-    console.error('Ошибка обновления инцидента:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при обновлении инцидента'
-    });
+    handleError(res, error, 'Ошибка обновления инцидента:', 'Ошибка при обновлении инцидента');
   }
 };
 
@@ -260,27 +180,18 @@ const changeIncidentStatus = async (req, res) => {
   try {
     const { status, comment } = req.body;
 
-    if (!['new', 'investigating', 'identified', 'monitoring', 'resolved', 'closed'].includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Неверный статус'
-      });
+    if (!validateEnum(status, ['new', 'investigating', 'identified', 'monitoring', 'resolved', 'closed'], res, 'статус')) {
+      return;
     }
 
     const incident = await Incident.findById(req.params.id);
     if (!incident) {
-      return res.status(404).json({
-        success: false,
-        message: 'Инцидент не найден'
-      });
+      return sendNotFound(res, 'Инцидент');
     }
 
     // Проверка прав на изменение статуса
-    if (!['admin', 'support'].includes(req.user.role)) {
-      return res.status(403).json({
-        success: false,
-        message: 'Недостаточно прав для изменения статуса инцидента'
-      });
+    if (!isSupportOrAdmin(req.user)) {
+      return sendForbidden(res, 'Недостаточно прав для изменения статуса инцидента');
     }
 
     const oldStatus = incident.status;
@@ -289,18 +200,10 @@ const changeIncidentStatus = async (req, res) => {
 
     console.log(`✅ Статус инцидента ${incident.incidentNumber} изменен с ${oldStatus} на ${status}`);
 
-    res.json({
-      success: true,
-      message: 'Статус успешно изменен',
-      data: incident
-    });
+    return sendSuccess(res, incident, 'Статус успешно изменен');
 
   } catch (error) {
-    console.error('Ошибка изменения статуса:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при изменении статуса'
-    });
+    handleError(res, error, 'Ошибка изменения статуса:', 'Ошибка при изменении статуса');
   }
 };
 
@@ -312,27 +215,18 @@ const addUpdate = async (req, res) => {
   try {
     const { message, isPublic = true } = req.body;
 
-    if (!message || message.trim().length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Текст обновления обязателен'
-      });
+    if (!validateRequiredField(req.body, 'message', res)) {
+      return;
     }
 
     const incident = await Incident.findById(req.params.id);
     if (!incident) {
-      return res.status(404).json({
-        success: false,
-        message: 'Инцидент не найден'
-      });
+      return sendNotFound(res, 'Инцидент');
     }
 
     // Проверка прав на добавление обновлений
-    if (!['admin', 'support'].includes(req.user.role)) {
-      return res.status(403).json({
-        success: false,
-        message: 'Недостаточно прав для добавления обновлений'
-      });
+    if (!isSupportOrAdmin(req.user)) {
+      return sendForbidden(res, 'Недостаточно прав для добавления обновлений');
     }
 
     await incident.addUpdate(message, req.user._id, isPublic);
@@ -343,18 +237,10 @@ const addUpdate = async (req, res) => {
 
     console.log(`✅ Добавлено обновление к инциденту ${incident.incidentNumber}`);
 
-    res.status(201).json({
-      success: true,
-      message: 'Обновление добавлено',
-      data: newUpdate
-    });
+    return sendCreated(res, newUpdate, 'Обновление добавлено');
 
   } catch (error) {
-    console.error('Ошибка добавления обновления:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при добавлении обновления'
-    });
+    handleError(res, error, 'Ошибка добавления обновления:', 'Ошибка при добавлении обновления');
   }
 };
 
@@ -366,35 +252,22 @@ const deleteIncident = async (req, res) => {
   try {
     const incident = await Incident.findById(req.params.id);
     if (!incident) {
-      return res.status(404).json({
-        success: false,
-        message: 'Инцидент не найден'
-      });
+      return sendNotFound(res, 'Инцидент');
     }
 
     // Только администратор может удалять инциденты
-    if (req.user.role !== 'admin') {
-      return res.status(403).json({
-        success: false,
-        message: 'Только администратор может удалять инциденты'
-      });
+    if (!canDeleteResource(req.user)) {
+      return sendForbidden(res, 'Только администратор может удалять инциденты');
     }
 
     await Incident.findByIdAndDelete(req.params.id);
 
     console.log(`✅ Инцидент ${incident.incidentNumber} удален администратором ${req.user.username}`);
 
-    res.json({
-      success: true,
-      message: 'Инцидент успешно удален'
-    });
+    return sendSuccess(res, null, 'Инцидент успешно удален');
 
   } catch (error) {
-    console.error('Ошибка удаления инцидента:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при удалении инцидента'
-    });
+    handleError(res, error, 'Ошибка удаления инцидента:', 'Ошибка при удалении инцидента');
   }
 };
 
@@ -407,35 +280,13 @@ const getIncidentsStats = async (req, res) => {
     const { period } = req.query;
     
     // Построение фильтров по периоду
-    const filters = {};
-    if (period) {
-      const now = new Date();
-      switch (period) {
-        case 'day':
-          filters.detectedAt = { $gte: new Date(now.setHours(0, 0, 0, 0)) };
-          break;
-        case 'week':
-          filters.detectedAt = { $gte: new Date(now.setDate(now.getDate() - 7)) };
-          break;
-        case 'month':
-          filters.detectedAt = { $gte: new Date(now.setMonth(now.getMonth() - 1)) };
-          break;
-      }
-    }
+    const filter = addPeriodFilter({}, period, 'detectedAt');
+    const stats = await Incident.getStats(filter);
 
-    const stats = await Incident.getStats(filters);
-
-    res.json({
-      success: true,
-      data: stats
-    });
+    return sendSuccess(res, stats);
 
   } catch (error) {
-    console.error('Ошибка получения статистики:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при получении статистики'
-    });
+    handleError(res, error, 'Ошибка получения статистики:', 'Ошибка при получении статистики');
   }
 };
 

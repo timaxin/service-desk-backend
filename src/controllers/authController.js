@@ -6,7 +6,9 @@
  */
 
 const User = require('../models/User');
-const { validationResult } = require('express-validator');
+const { handleValidationErrors } = require('../utils/validationUtils');
+const { sendSuccess, sendCreated, sendUnauthorized, sendServerError, handleError } = require('../utils/responseUtils');
+const { isAuthenticated } = require('../utils/authUtils');
 
 /**
  * Регистрация нового пользователя
@@ -14,15 +16,7 @@ const { validationResult } = require('express-validator');
  */
 const register = async (req, res) => {
   try {
-    // Проверка валидации данных
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Ошибка валидации',
-        errors: errors.array()
-      });
-    }
+    if (!handleValidationErrors(req, res)) return;
 
     const { username, email, password, role } = req.body;
 
@@ -32,10 +26,7 @@ const register = async (req, res) => {
     });
 
     if (existingUser) {
-      return res.status(400).json({
-        success: false,
-        message: 'Пользователь с таким email или именем уже существует'
-      });
+      return sendUnauthorized(res, 'Пользователь с таким email или именем уже существует');
     }
 
     // Создание нового пользователя
@@ -58,19 +49,13 @@ const register = async (req, res) => {
 
     console.log(`Пользователь ${username} зарегистрирован и авторизован через сессию`);
 
-    res.status(201).json({
-      success: true,
-      message: 'Регистрация успешна',
+    return sendCreated(res, {
       user: user.toSafeObject(),
       sessionActive: true
-    });
+    }, 'Регистрация успешна');
 
   } catch (error) {
-    console.error('Ошибка регистрации:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка сервера при регистрации'
-    });
+    handleError(res, error, 'Ошибка регистрации:', 'Ошибка сервера при регистрации');
   }
 };
 
@@ -80,41 +65,25 @@ const register = async (req, res) => {
  */
 const login = async (req, res) => {
   try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Ошибка валидации',
-        errors: errors.array()
-      });
-    }
+    if (!handleValidationErrors(req, res)) return;
 
     const { email, password } = req.body;
 
     // Поиск пользователя с паролем
     const user = await User.findByEmailWithPassword(email);
     if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: 'Неверный email или пароль'
-      });
+      return sendUnauthorized(res, 'Неверный email или пароль');
     }
 
     // Проверка активности пользователя
     if (!user.isActive) {
-      return res.status(401).json({
-        success: false,
-        message: 'Аккаунт деактивирован'
-      });
+      return sendUnauthorized(res, 'Аккаунт деактивирован');
     }
 
     // Проверка пароля
     const isPasswordValid = await user.comparePassword(password);
     if (!isPasswordValid) {
-      return res.status(401).json({
-        success: false,
-        message: 'Неверный email или пароль'
-      });
+      return sendUnauthorized(res, 'Неверный email или пароль');
     }
 
     // Обновление времени последнего входа
@@ -131,19 +100,13 @@ const login = async (req, res) => {
 
     console.log(`Пользователь ${user.username} вошел через сессию`);
 
-    res.json({
-      success: true,
-      message: 'Вход успешен',
+    return sendSuccess(res, {
       user: user.toSafeObject(),
       sessionActive: true
-    });
+    }, 'Вход успешен');
 
   } catch (error) {
-    console.error('Ошибка входа:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка сервера при входе'
-    });
+    handleError(res, error, 'Ошибка входа:', 'Ошибка сервера при входе');
   }
 };
 
@@ -159,26 +122,15 @@ const logout = async (req, res) => {
     req.session.destroy((err) => {
       if (err) {
         console.error('Ошибка при уничтожении сессии:', err);
-        return res.status(500).json({
-          success: false,
-          message: 'Ошибка при выходе'
-        });
+        return sendServerError(res, 'Ошибка при выходе');
       }
 
       console.log(`Пользователь ${username} вышел из системы`);
-      res.json({
-        success: true,
-        message: 'Выход выполнен успешно',
-        sessionActive: false
-      });
+      return sendSuccess(res, { sessionActive: false }, 'Выход выполнен успешно');
     });
 
   } catch (error) {
-    console.error('Ошибка выхода:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка сервера при выходе'
-    });
+    handleError(res, error, 'Ошибка выхода:', 'Ошибка сервера при выходе');
   }
 };
 
@@ -187,16 +139,14 @@ const logout = async (req, res) => {
  * GET /api/auth/status
  */
 const getStatus = (req, res) => {
-  if (req.session && req.session.user) {
-    res.json({
-      success: true,
+  if (isAuthenticated(req)) {
+    return sendSuccess(res, {
       authenticated: true,
       user: req.session.user,
       sessionActive: true
     });
   } else {
-    res.json({
-      success: true,
+    return sendSuccess(res, {
       authenticated: false,
       sessionActive: false
     });
@@ -209,34 +159,22 @@ const getStatus = (req, res) => {
  */
 const getMe = async (req, res) => {
   try {
-    if (!req.session || !req.session.user) {
-      return res.status(401).json({
-        success: false,
-        message: 'Не авторизован'
-      });
+    if (!isAuthenticated(req)) {
+      return sendUnauthorized(res);
     }
 
     const user = await User.findById(req.session.user.id);
     if (!user) {
-      // Если пользователь не найден, очищаем сессию
       req.session.destroy();
-      return res.status(401).json({
-        success: false,
-        message: 'Пользователь не найден'
-      });
+      return sendUnauthorized(res, 'Пользователь не найден');
     }
 
-    res.json({
-      success: true,
+    return sendSuccess(res, {
       user: user.toSafeObject()
     });
 
   } catch (error) {
-    console.error('Ошибка получения данных пользователя:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка сервера'
-    });
+    handleError(res, error, 'Ошибка получения данных пользователя:', 'Ошибка сервера');
   }
 };
 

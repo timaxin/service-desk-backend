@@ -3,7 +3,10 @@
  */
 
 const Request = require('../models/Request');
-const { validationResult } = require('express-validator');
+const { handleValidationErrors, validateRequiredField, validateEnum } = require('../utils/validationUtils');
+const { sendSuccess, sendSuccessWithPagination, sendCreated, sendNotFound, sendForbidden, handleError } = require('../utils/responseUtils');
+const { buildFilter, addTextSearch, buildSort, buildPaginationOptions, buildPaginationResponse, addPeriodFilter, executePaginatedQuery } = require('../utils/queryUtils');
+const { canEditResource, canChangeStatus, canAddInternalComments, canDeleteResource } = require('../utils/authUtils');
 
 /**
  * Получение списка запросов с пагинацией и фильтрацией
@@ -11,69 +14,33 @@ const { validationResult } = require('express-validator');
  */
 const getRequests = async (req, res) => {
   try {
-    const {
-      page = 1,
-      limit = 10,
-      status,
-      priority,
-      category,
-      assignedTo,
-      createdBy,
-      search,
-      sortBy = 'createdAt',
-      sortOrder = 'desc'
-    } = req.query;
-
+    const query = req.query;
+    
     // Построение фильтров
-    const filter = {};
-    
-    if (status) filter.status = status;
-    if (priority) filter.priority = priority;
-    if (category) filter.category = category;
-    if (assignedTo) filter.assignedTo = assignedTo;
-    if (createdBy) filter.createdBy = createdBy;
-    
-    // Поиск по тексту
-    if (search) {
-      filter.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } }
-      ];
-    }
-
-    // Построение сортировки
-    const sort = {};
-    sort[sortBy] = sortOrder === 'desc' ? -1 : 1;
+    const filter = buildFilter(query, ['status', 'priority', 'category', 'assignedTo', 'createdBy']);
+    const filterWithSearch = addTextSearch(filter, query.search, ['title', 'description']);
+    const sort = buildSort(query.sortBy, query.sortOrder);
+    const paginationOptions = buildPaginationOptions(query);
 
     // Выполнение запроса с пагинацией
-    const requests = await Request.find(filter)
-      .populate('createdBy', 'username email')
-      .populate('assignedTo', 'username email')
-      .populate('comments.author', 'username')
-      .sort(sort)
-      .limit(limit * 1)
-      .skip((page - 1) * limit);
+    const { data: requests, total } = await executePaginatedQuery(
+      Request,
+      filterWithSearch,
+      sort,
+      paginationOptions,
+      [
+        { path: 'createdBy', select: 'username email' },
+        { path: 'assignedTo', select: 'username email' },
+        { path: 'comments.author', select: 'username' }
+      ]
+    );
 
-    // Получение общего количества для пагинации
-    const total = await Request.countDocuments(filter);
+    const pagination = buildPaginationResponse(total, paginationOptions.page, paginationOptions.limit);
 
-    res.json({
-      success: true,
-      data: requests,
-      pagination: {
-        current: parseInt(page),
-        pages: Math.ceil(total / limit),
-        total,
-        limit: parseInt(limit)
-      }
-    });
+    return sendSuccessWithPagination(res, requests, pagination);
 
   } catch (error) {
-    console.error('Ошибка получения запросов:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при получении запросов'
-    });
+    handleError(res, error, 'Ошибка получения запросов:', 'Ошибка при получении запросов');
   }
 };
 
@@ -90,23 +57,13 @@ const getRequestById = async (req, res) => {
       .populate('statusHistory.changedBy', 'username');
 
     if (!request) {
-      return res.status(404).json({
-        success: false,
-        message: 'Запрос не найден'
-      });
+      return sendNotFound(res, 'Запрос');
     }
 
-    res.json({
-      success: true,
-      data: request
-    });
+    return sendSuccess(res, request);
 
   } catch (error) {
-    console.error('Ошибка получения запроса:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при получении запроса'
-    });
+    handleError(res, error, 'Ошибка получения запроса:', 'Ошибка при получении запроса');
   }
 };
 
@@ -116,14 +73,7 @@ const getRequestById = async (req, res) => {
  */
 const createRequest = async (req, res) => {
   try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Ошибка валидации',
-        errors: errors.array()
-      });
-    }
+    if (!handleValidationErrors(req, res)) return;
 
     const { title, description, category, priority, tags } = req.body;
 
@@ -143,18 +93,10 @@ const createRequest = async (req, res) => {
 
     console.log(`✅ Создан новый запрос #${request._id} пользователем ${req.user.username}`);
 
-    res.status(201).json({
-      success: true,
-      message: 'Запрос успешно создан',
-      data: request
-    });
+    return sendCreated(res, request, 'Запрос успешно создан');
 
   } catch (error) {
-    console.error('Ошибка создания запроса:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при создании запроса'
-    });
+    handleError(res, error, 'Ошибка создания запроса:', 'Ошибка при создании запроса');
   }
 };
 
@@ -164,33 +106,18 @@ const createRequest = async (req, res) => {
  */
 const updateRequest = async (req, res) => {
   try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Ошибка валидации',
-        errors: errors.array()
-      });
-    }
+    if (!handleValidationErrors(req, res)) return;
 
     const { title, description, category, priority, tags, assignedTo } = req.body;
 
     const request = await Request.findById(req.params.id);
     if (!request) {
-      return res.status(404).json({
-        success: false,
-        message: 'Запрос не найден'
-      });
+      return sendNotFound(res, 'Запрос');
     }
 
     // Проверка прав на редактирование
-    if (request.createdBy.toString() !== req.user._id.toString() && 
-        req.user.role !== 'admin' && 
-        req.user.role !== 'support') {
-      return res.status(403).json({
-        success: false,
-        message: 'Недостаточно прав для редактирования запроса'
-      });
+    if (!canEditResource(req.user, request.createdBy)) {
+      return sendForbidden(res, 'Недостаточно прав для редактирования запроса');
     }
 
     // Обновление полей
@@ -208,18 +135,10 @@ const updateRequest = async (req, res) => {
 
     console.log(`✅ Запрос #${request._id} обновлен пользователем ${req.user.username}`);
 
-    res.json({
-      success: true,
-      message: 'Запрос успешно обновлен',
-      data: request
-    });
+    return sendSuccess(res, request, 'Запрос успешно обновлен');
 
   } catch (error) {
-    console.error('Ошибка обновления запроса:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при обновлении запроса'
-    });
+    handleError(res, error, 'Ошибка обновления запроса:', 'Ошибка при обновлении запроса');
   }
 };
 
@@ -231,27 +150,18 @@ const changeRequestStatus = async (req, res) => {
   try {
     const { status, comment } = req.body;
 
-    if (!['new', 'in_progress', 'pending', 'resolved', 'closed'].includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Неверный статус'
-      });
+    if (!validateEnum(status, ['new', 'in_progress', 'pending', 'resolved', 'closed'], res, 'статус')) {
+      return;
     }
 
     const request = await Request.findById(req.params.id);
     if (!request) {
-      return res.status(404).json({
-        success: false,
-        message: 'Запрос не найден'
-      });
+      return sendNotFound(res, 'Запрос');
     }
 
     // Проверка прав на изменение статуса
-    if (req.user.role === 'user' && request.createdBy.toString() !== req.user._id.toString()) {
-      return res.status(403).json({
-        success: false,
-        message: 'Недостаточно прав для изменения статуса'
-      });
+    if (!canChangeStatus(req.user, request.createdBy)) {
+      return sendForbidden(res, 'Недостаточно прав для изменения статуса');
     }
 
     const oldStatus = request.status;
@@ -260,18 +170,10 @@ const changeRequestStatus = async (req, res) => {
 
     console.log(`✅ Статус запроса #${request._id} изменен с ${oldStatus} на ${status}`);
 
-    res.json({
-      success: true,
-      message: 'Статус успешно изменен',
-      data: request
-    });
+    return sendSuccess(res, request, 'Статус успешно изменен');
 
   } catch (error) {
-    console.error('Ошибка изменения статуса:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при изменении статуса'
-    });
+    handleError(res, error, 'Ошибка изменения статуса:', 'Ошибка при изменении статуса');
   }
 };
 
@@ -283,27 +185,18 @@ const addComment = async (req, res) => {
   try {
     const { text, isInternal = false } = req.body;
 
-    if (!text || text.trim().length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Текст комментария обязателен'
-      });
+    if (!validateRequiredField(req.body, 'text', res)) {
+      return;
     }
 
     const request = await Request.findById(req.params.id);
     if (!request) {
-      return res.status(404).json({
-        success: false,
-        message: 'Запрос не найден'
-      });
+      return sendNotFound(res, 'Запрос');
     }
 
     // Проверка прав на добавление внутренних комментариев
-    if (isInternal && !['admin', 'support'].includes(req.user.role)) {
-      return res.status(403).json({
-        success: false,
-        message: 'Недостаточно прав для добавления внутренних комментариев'
-      });
+    if (isInternal && !canAddInternalComments(req.user)) {
+      return sendForbidden(res, 'Недостаточно прав для добавления внутренних комментариев');
     }
 
     await request.addComment(text, req.user._id, isInternal);
@@ -314,18 +207,10 @@ const addComment = async (req, res) => {
 
     console.log(`✅ Добавлен комментарий к запросу #${request._id}`);
 
-    res.status(201).json({
-      success: true,
-      message: 'Комментарий добавлен',
-      data: newComment
-    });
+    return sendCreated(res, newComment, 'Комментарий добавлен');
 
   } catch (error) {
-    console.error('Ошибка добавления комментария:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при добавлении комментария'
-    });
+    handleError(res, error, 'Ошибка добавления комментария:', 'Ошибка при добавлении комментария');
   }
 };
 
@@ -337,35 +222,22 @@ const deleteRequest = async (req, res) => {
   try {
     const request = await Request.findById(req.params.id);
     if (!request) {
-      return res.status(404).json({
-        success: false,
-        message: 'Запрос не найден'
-      });
+      return sendNotFound(res, 'Запрос');
     }
 
     // Только администратор может удалять запросы
-    if (req.user.role !== 'admin') {
-      return res.status(403).json({
-        success: false,
-        message: 'Только администратор может удалять запросы'
-      });
+    if (!canDeleteResource(req.user)) {
+      return sendForbidden(res, 'Только администратор может удалять запросы');
     }
 
     await Request.findByIdAndDelete(req.params.id);
 
     console.log(`✅ Запрос #${request._id} удален администратором ${req.user.username}`);
 
-    res.json({
-      success: true,
-      message: 'Запрос успешно удален'
-    });
+    return sendSuccess(res, null, 'Запрос успешно удален');
 
   } catch (error) {
-    console.error('Ошибка удаления запроса:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при удалении запроса'
-    });
+    handleError(res, error, 'Ошибка удаления запроса:', 'Ошибка при удалении запроса');
   }
 };
 
@@ -378,35 +250,13 @@ const getRequestsStats = async (req, res) => {
     const { period } = req.query;
     
     // Построение фильтров по периоду
-    const filters = {};
-    if (period) {
-      const now = new Date();
-      switch (period) {
-        case 'day':
-          filters.createdAt = { $gte: new Date(now.setHours(0, 0, 0, 0)) };
-          break;
-        case 'week':
-          filters.createdAt = { $gte: new Date(now.setDate(now.getDate() - 7)) };
-          break;
-        case 'month':
-          filters.createdAt = { $gte: new Date(now.setMonth(now.getMonth() - 1)) };
-          break;
-      }
-    }
+    const filter = addPeriodFilter({}, period, 'createdAt');
+    const stats = await Request.getStats(filter);
 
-    const stats = await Request.getStats(filters);
-
-    res.json({
-      success: true,
-      data: stats
-    });
+    return sendSuccess(res, stats);
 
   } catch (error) {
-    console.error('Ошибка получения статистики:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Ошибка при получении статистики'
-    });
+    handleError(res, error, 'Ошибка получения статистики:', 'Ошибка при получении статистики');
   }
 };
 
