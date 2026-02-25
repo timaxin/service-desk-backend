@@ -1,7 +1,7 @@
 /**
  * Middleware для проверки аутентификации
  * 
- * РАБОТАЕТ С СЕССИЯМИ, НЕ С ТОКЕНАМИ В LOCALSTORAGE
+ * Работает с сессиями, не с токенами в localStorage
  */
 
 const User = require('../models/User');

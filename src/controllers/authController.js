@@ -1,8 +1,8 @@
 /**
  * Контроллер аутентификации
  * 
- * ИСПОЛЬЗУЕТ БЕЗОПАСНУЮ SESSION-BASED АУТЕНТИФИКАЦИЮ
- * НЕ ХРАНИТ ТОКЕНЫ В LOCALSTORAGE
+ * Использует безопасную session-based аутентификацию
+ * Не хранит токены в localStorage
  */
 
 const User = require('../models/User');
@@ -48,7 +48,7 @@ const register = async (req, res) => {
 
     await user.save();
 
-    // Сохранение данных в сессию (НЕ В LOCALSTORAGE!)
+    // Сохранение данных в сессию
     req.session.user = {
       id: user._id,
       username: user.username,
@@ -56,7 +56,7 @@ const register = async (req, res) => {
       role: user.role
     };
 
-    console.log(`✅ Пользователь ${username} зарегистрирован и авторизован через сессию`);
+    console.log(`Пользователь ${username} зарегистрирован и авторизован через сессию`);
 
     res.status(201).json({
       success: true,
@@ -121,7 +121,7 @@ const login = async (req, res) => {
     user.lastLogin = new Date();
     await user.save();
 
-    // СОХРАНЕНИЕ ДАННЫХ В СЕССИЮ (БЕЗОПАСНО!)
+    // Сохранение данных в сессию
     req.session.user = {
       id: user._id,
       username: user.username,
@@ -129,7 +129,7 @@ const login = async (req, res) => {
       role: user.role
     };
 
-    console.log(`✅ Пользователь ${user.username} вошел через сессию`);
+    console.log(`Пользователь ${user.username} вошел через сессию`);
 
     res.json({
       success: true,
@@ -165,7 +165,7 @@ const logout = async (req, res) => {
         });
       }
 
-      console.log(`✅ Пользователь ${username} вышел из системы`);
+      console.log(`Пользователь ${username} вышел из системы`);
       res.json({
         success: true,
         message: 'Выход выполнен успешно',

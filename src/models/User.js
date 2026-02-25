@@ -1,10 +1,8 @@
 /**
  * Модель пользователя для Service Desk
  * 
- * Особенности безопасности:
- * - Пароли хранятся в виде хеша (bcrypt)
- * - Нет хранения токенов в localStorage
- * - Использует сессии для аутентификации
+ * Пароли хранятся в виде хеша (bcrypt)
+ * Использует сессии для аутентификации вместо токенов
  */
 
 const mongoose = require('mongoose');
@@ -54,7 +52,7 @@ const userSchema = new mongoose.Schema({
 
 // Мидлвэр для хеширования пароля перед сохранением
 userSchema.pre('save', async function(next) {
-  // Хешировать пароль только если он изменен
+  // Хешировать пароль только если он изменился
   if (!this.isModified('password')) return next();
   
   try {
@@ -83,7 +81,7 @@ userSchema.methods.toSafeObject = function() {
   return userObject;
 };
 
-// Статический метод для поиска по email с паролем
+// Статический метод для поиска пользователя по email с включением пароля
 userSchema.statics.findByEmailWithPassword = function(email) {
   return this.findOne({ email }).select('+password');
 };

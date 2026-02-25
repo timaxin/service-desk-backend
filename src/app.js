@@ -1,11 +1,9 @@
 /**
  * Главный файл приложения Service Desk Backend
  * 
- * Особенности безопасности:
- * - Использует session-based аутентификацию вместо localStorage
- * - httpOnly cookies для защиты от XSS атак
- * - CSRF защита
- * - Rate limiting для предотвращения атак
+ * Использует безопасную session-based аутентификацию вместо localStorage
+ * httpOnly cookies защищают от XSS атак
+ * Включает CSRF защиту и rate limiting
  */
 
 const express = require('express');
@@ -31,10 +29,10 @@ const PORT = process.env.PORT || 3000;
 
 // Безопасные middleware
 app.use(helmet()); // Защита от HTTP уязвимостей
-app.use(compression()); // Сжатие ответов
+app.use(compression()); // Сжатие ответов для ускорения
 app.use(morgan('combined')); // Логирование запросов
 
-// Rate limiting - защита от брутфорс атак
+// Rate limiting - защита от подбора пароля и атак
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 минут
   max: 100, // максимум 100 запросов с одного IP
@@ -45,24 +43,24 @@ app.use('/api/', limiter);
 // CORS настройка для работы с фронтендом
 app.use(cors({
   origin: process.env.FRONTEND_URL || 'http://localhost:3000',
-  credentials: true, // Важно для cookies
-  optionsSuccessStatus: 200 // Для старых браузеров
+  credentials: true, // Важно для работы с cookies
+  optionsSuccessStatus: 200 // Для совместимости со старыми браузерами
 }));
 
-// Парсинг JSON
+// Парсинг JSON данных
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Настройка сессий - БЕЗОПАСНАЯ АУТЕНТИФИКАЦИЯ
+// Настройка сессий для безопасной аутентификации
 app.use(session({
   secret: process.env.SESSION_SECRET || 'your-secret-key-change-in-production',
   resave: false,
   saveUninitialized: false,
   cookie: {
     secure: process.env.NODE_ENV === 'production', // https только в production
-    httpOnly: true, // Защита от XSS - НЕЛЬЗЯ получить через JavaScript
+    httpOnly: true, // JavaScript не может получить доступ к cookie
     maxAge: 24 * 60 * 60 * 1000, // 24 часа
-    sameSite: 'strict' // CSRF защита
+    sameSite: 'strict' // Защита от CSRF атак
   }
 }));
 
@@ -99,9 +97,9 @@ app.use('*', (req, res) => {
 
 // Запуск сервера
 app.listen(PORT, () => {
-  console.log(`🚀 Сервер запущен на порту ${PORT}`);
-  console.log(`📡 API доступно по адресу: http://localhost:${PORT}/api`);
-  console.log(`🔒 Используется безопасная session-based аутентификация`);
+  console.log(`Сервер запущен на порту ${PORT}`);
+  console.log(`API доступно по адресу: http://localhost:${PORT}/api`);
+  console.log('Используется безопасная аутентификация через сессии');
 });
 
 module.exports = app;
