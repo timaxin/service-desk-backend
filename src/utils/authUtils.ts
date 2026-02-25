@@ -3,6 +3,7 @@
  */
 
 import { UserRole, IUser } from '../types';
+import { verifyAccessToken } from './jwtUtils';
 
 /**
  * Проверяет, имеет ли пользователь одну из указанных ролей
@@ -123,7 +124,7 @@ export const requireSupportOrAdmin = requireRole(['support', 'admin']);
  * @returns true если пользователь авторизован
  */
 export const isAuthenticated = (req: any): boolean => {
-  return req.session && req.session.user;
+  return Boolean(req.cookies?.accessToken);
 };
 
 /**
@@ -132,5 +133,12 @@ export const isAuthenticated = (req: any): boolean => {
  * @returns ID пользователя или null
  */
 export const getCurrentUserId = (req: any): string | null => {
-  return isAuthenticated(req) ? req.session.user.id : null;
+  try {
+    const token = req.cookies?.accessToken as string | undefined;
+    if (!token) return null;
+    const payload = verifyAccessToken(token);
+    return payload.sub;
+  } catch {
+    return null;
+  }
 };

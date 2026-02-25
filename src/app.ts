@@ -7,25 +7,22 @@
  */
 
 import express from 'express';
-import session from 'express-session';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import compression from 'compression';
 import rateLimit from 'express-rate-limit';
+import cookieParser from 'cookie-parser';
 import dotenv from 'dotenv';
 import { Request, Response, NextFunction } from 'express';
 
+import authRoutes from './routes/auth';
+import requestRoutes from './routes/requests';
+import incidentRoutes from './routes/incidents';
+import connectDB from './config/database';
+
 // Загрузка переменных окружения
 dotenv.config();
-
-// Импорт маршрутов
-const authRoutes = require('./routes/auth');
-const requestRoutes = require('./routes/requests');
-const incidentRoutes = require('./routes/incidents');
-
-// Импорт конфигурации БД
-const connectDB = require('./config/database');
 
 const app = express();
 const PORT = process.env['PORT'] || 3000;
@@ -54,18 +51,8 @@ app.use(cors({
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Настройка сессий для безопасной аутентификации
-app.use(session({
-  secret: process.env['SESSION_SECRET'] || 'your-secret-key-change-in-production',
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    secure: process.env['NODE_ENV'] === 'production', // https только в production
-    httpOnly: true, // JavaScript не может получить доступ к cookie
-    maxAge: 24 * 60 * 60 * 1000, // 24 часа
-    sameSite: 'strict' // Защита от CSRF атак
-  }
-}));
+// Cookie parser (нужно для httpOnly JWT cookies)
+app.use(cookieParser());
 
 // Подключение к MongoDB
 connectDB();
@@ -76,11 +63,11 @@ app.use('/api/requests', requestRoutes);
 app.use('/api/incidents', incidentRoutes);
 
 // Health check endpoint
-app.get('/api/health', (req: Request, res: Response) => {
+app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ 
     status: 'OK', 
     timestamp: new Date().toISOString(),
-    session: req.sessionID ? 'active' : 'none'
+    auth: 'jwt-cookie'
   });
 });
 

@@ -1,16 +1,15 @@
 /**
  * Middleware для проверки аутентификации
  * 
- * Работает с сессиями, не с токенами в localStorage
+ * Работает с JWT (access token) в httpOnly cookie
  */
 
 import { Request, Response, NextFunction } from 'express';
 import User, { IUser } from '../models/User';
-import mongoose from 'mongoose';
+import { verifyAccessToken } from '../utils/jwtUtils';
 
 export interface AuthenticatedRequest extends Request {
   user: IUser;
-  session: any;
 }
 
 const requireAdminTyped = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
@@ -39,12 +38,13 @@ const requireSupportTyped = (req: AuthenticatedRequest, res: Response, next: Nex
 
 /**
  * Проверка авторизации пользователя
- * Использует сессию вместо JWT токенов
+ * Использует access token из httpOnly cookie
  */
 const authenticate = async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void | Response> => {
   try {
-    // Проверяем наличие сессии и пользователя в ней
-    if (!req.session || !req.session.user) {
+    const accessToken = (req as any).cookies?.accessToken as string | undefined;
+    if (!accessToken) {
+      console.log('[AUTH] 401 missing accessToken cookie');
       return res.status(401).json({
         success: false,
         message: 'Требуется авторизация',
@@ -52,22 +52,13 @@ const authenticate = async (req: AuthenticatedRequest, res: Response, next: Next
       });
     }
 
-    // Валидация ID пользователя
-    const userId = req.session.user.id;
-    if (!mongoose.Types.ObjectId.isValid(userId)) {
-      req.session.destroy();
-      return res.status(401).json({
-        success: false,
-        message: 'Неверный ID пользователя',
-        code: 'INVALID_USER_ID'
-      });
-    }
+    const payload = verifyAccessToken(accessToken);
+    const userId = payload.sub;
 
     // Дополнительная проверка - существует ли пользователь в БД
     const user = await User.findById(userId);
     if (!user || !user.isActive) {
-      // Если пользователь не найден или деактивирован, очищаем сессию
-      req.session.destroy();
+      console.log('[AUTH] 401 user not found or inactive', { userId });
       return res.status(401).json({
         success: false,
         message: 'Пользователь не найден или деактивирован',
@@ -80,10 +71,11 @@ const authenticate = async (req: AuthenticatedRequest, res: Response, next: Next
     next();
 
   } catch (error) {
-    console.error('Ошибка в middleware аутентификации:', error);
-    res.status(500).json({
+    console.log('[AUTH] 401 invalid access token');
+    res.status(401).json({
       success: false,
-      message: 'Ошибка проверки авторизации'
+      message: 'Требуется авторизация',
+      code: 'AUTH_REQUIRED'
     });
   }
 };
@@ -93,13 +85,12 @@ const authenticate = async (req: AuthenticatedRequest, res: Response, next: Next
  */
 const optionalAuth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => {
   try {
-    if (req.session && req.session.user) {
-      const userId = req.session.user.id;
-      if (mongoose.Types.ObjectId.isValid(userId)) {
-        const user = await User.findById(userId);
-        if (user && user.isActive) {
-          req.user = user;
-        }
+    const accessToken = (req as any).cookies?.accessToken as string | undefined;
+    if (accessToken) {
+      const payload = verifyAccessToken(accessToken);
+      const user = await User.findById(payload.sub);
+      if (user && user.isActive) {
+        req.user = user;
       }
     }
     next();

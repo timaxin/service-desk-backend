@@ -1,12 +1,11 @@
 /**
  * Маршруты аутентификации
  * 
- * ИСПОЛЬЗУЕТ БЕЗОПАСНУЮ SESSION-BASED АУТЕНТИФИКАЦИЮ
- * ВСЕ ДАННЫЕ ХРАНЯТСЯ В СЕССИИ, НЕ В LOCALSTORAGE
+ * JWT (access + refresh) передаются через httpOnly cookies
  */
 
 import express from 'express';
-import { register, login, logout, getStatus, getMe } from '../controllers/authController';
+import { register, login, refresh, logout, getStatus, getMe } from '../controllers/authController';
 const { validateRegister, validateLogin } = require('../validators/authValidator');
 const { authenticate } = require('../middleware/auth');
 
@@ -29,6 +28,12 @@ router.post('/register', validateRegister, register);
  * Защищено от XSS атак
  */
 router.post('/login', validateLogin, login);
+
+/**
+ * POST /api/auth/refresh
+ * Обновление access токена по refresh токену
+ */
+router.post('/refresh', refresh);
 
 /**
  * POST /api/auth/logout

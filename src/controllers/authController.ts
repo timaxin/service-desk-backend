@@ -1,17 +1,47 @@
 /**
  * Контроллер аутентификации
  * 
- * Использует безопасную session-based аутентификацию
- * Не хранит токены в localStorage
+ * Использует JWT (access + refresh) через httpOnly cookies
  */
 
 import { Response, Request } from 'express';
-// Временно импортируем User как any, так как модели еще не переписаны на TypeScript
-const UserModel = require('../models/User');
+import User from '../models/User';
 import { handleValidationErrors } from '../utils/validationUtils';
-import { sendSuccess, sendCreated, sendUnauthorized, sendServerError, handleError } from '../utils/responseUtils';
-import { isAuthenticated } from '../utils/authUtils';
+import { sendSuccess, sendCreated, sendUnauthorized, handleError } from '../utils/responseUtils';
 import { SafeUser } from '../types';
+import { generateRefreshJti, signAccessToken, signRefreshToken, verifyRefreshToken } from '../utils/jwtUtils';
+import { blacklistRefreshJti, isRefreshJtiBlacklisted } from '../utils/refreshTokenBlacklist';
+
+const ACCESS_COOKIE_NAME = 'accessToken';
+const REFRESH_COOKIE_NAME = 'refreshToken';
+
+const getCookieOptions = () => {
+  const isProd = process.env['NODE_ENV'] === 'production';
+  return {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'strict' as const,
+    path: '/',
+  };
+};
+
+const setAuthCookies = (res: Response, accessToken: string, refreshToken: string): void => {
+  const common = getCookieOptions();
+  res.cookie(ACCESS_COOKIE_NAME, accessToken, {
+    ...common,
+    maxAge: 15 * 60 * 1000
+  });
+  res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
+    ...common,
+    maxAge: 7 * 24 * 60 * 60 * 1000
+  });
+};
+
+const clearAuthCookies = (res: Response): void => {
+  const common = getCookieOptions();
+  res.clearCookie(ACCESS_COOKIE_NAME, common);
+  res.clearCookie(REFRESH_COOKIE_NAME, common);
+};
 
 /**
  * Регистрация нового пользователя
@@ -24,7 +54,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
     const { username, email, password, role } = req.body;
 
     // Проверка существования пользователя
-    const existingUserModel = await UserModel.findOne({
+    const existingUserModel = await User.findOne({
       $or: [{ email }, { username }]
     });
 
@@ -33,7 +63,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
     }
 
     // Создание нового пользователя
-    const user = new UserModel({
+    const user = new User({
       username,
       email,
       password, // Будет захеширован в pre-save middleware
@@ -42,21 +72,16 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
     await user.save();
 
-    // Сохранение данных в сессию
-    if (req.session) {
-      (req.session as any).user = {
-        id: user._id.toString(),
-        username: user.username,
-        email: user.email,
-        role: user.role
-      };
-    }
+    const refreshJti = generateRefreshJti();
+    const accessToken = signAccessToken(user._id.toString(), user.role);
+    const refreshToken = signRefreshToken(user._id.toString(), refreshJti);
+    setAuthCookies(res, accessToken, refreshToken);
 
-    console.log(`Пользователь ${username} зарегистрирован и авторизован через сессию`);
+    console.log(`[AUTH] register: ${username}`);
 
     return sendCreated(res, {
       user: user.toSafeObject() as SafeUser,
-      sessionActive: true
+      authenticated: true
     }, 'Регистрация успешна');
 
   } catch (error) {
@@ -75,7 +100,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     const { email, password } = req.body;
 
     // Поиск пользователя с паролем
-    const user = await (UserModel as any).findByEmailWithPassword(email);
+    const user = await User.findOne({ email }).select('+password');
     if (!user) {
       return sendUnauthorized(res, 'Неверный email или пароль');
     }
@@ -95,25 +120,62 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     user.lastLogin = new Date();
     await user.save();
 
-    // Сохранение данных в сессию
-    if (req.session) {
-      (req.session as any).user = {
-        id: user._id.toString(),
-        username: user.username,
-        email: user.email,
-        role: user.role
-      };
-    }
+    const refreshJti = generateRefreshJti();
+    const accessToken = signAccessToken(user._id.toString(), user.role);
+    const refreshToken = signRefreshToken(user._id.toString(), refreshJti);
+    setAuthCookies(res, accessToken, refreshToken);
 
-    console.log(`Пользователь ${user.username} вошел через сессию`);
+    console.log(`[AUTH] login: ${user.username}`);
 
     return sendSuccess(res, {
       user: user.toSafeObject() as SafeUser,
-      sessionActive: true
+      authenticated: true
     }, 'Вход успешен');
 
   } catch (error) {
     handleError(res, error as Error, 'Ошибка входа:', 'Ошибка сервера при входе');
+  }
+};
+
+/**
+ * Обновление access токена по refresh токену
+ * POST /api/auth/refresh
+ */
+export const refresh = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const refreshToken = (req as any).cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+    if (!refreshToken) {
+      clearAuthCookies(res);
+      return sendUnauthorized(res, 'Refresh token отсутствует');
+    }
+
+    const payload = verifyRefreshToken(refreshToken);
+
+    if (isRefreshJtiBlacklisted(payload.jti)) {
+      clearAuthCookies(res);
+      return sendUnauthorized(res, 'Refresh token недействителен');
+    }
+
+    const user = await User.findById(payload.sub);
+    if (!user || !user.isActive) {
+      clearAuthCookies(res);
+      return sendUnauthorized(res, 'Пользователь не найден или деактивирован');
+    }
+
+    // Ротация refresh: старый jti в blacklist до exp
+    if (payload.exp) {
+      blacklistRefreshJti(payload.jti, payload.exp);
+    }
+
+    const newRefreshJti = generateRefreshJti();
+    const newAccessToken = signAccessToken(user._id.toString(), user.role);
+    const newRefreshToken = signRefreshToken(user._id.toString(), newRefreshJti);
+    setAuthCookies(res, newAccessToken, newRefreshToken);
+
+    return sendSuccess(res, { authenticated: true }, 'Токены обновлены');
+  } catch (error) {
+    clearAuthCookies(res);
+    return sendUnauthorized(res, 'Refresh token недействителен');
   }
 };
 
@@ -123,23 +185,21 @@ export const login = async (req: Request, res: Response): Promise<void> => {
  */
 export const logout = async (req: Request, res: Response): Promise<void> => {
   try {
-    const username = (req.session as any)?.user?.username || 'неизвестный';
-    
-    // Уничтожение сессии
-    if (req.session) {
-      req.session.destroy((err: any) => {
-        if (err) {
-          console.error('Ошибка при уничтожении сессии:', err);
-          return sendServerError(res, 'Ошибка при выходе');
+    const refreshToken = (req as any).cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+    if (refreshToken) {
+      try {
+        const payload = verifyRefreshToken(refreshToken);
+        if (payload.exp) {
+          blacklistRefreshJti(payload.jti, payload.exp);
         }
-
-        console.log(`Пользователь ${username} вышел из системы`);
-        return sendSuccess(res, { sessionActive: false }, 'Выход выполнен успешно');
-      });
-    } else {
-      return sendSuccess(res, { sessionActive: false }, 'Выход выполнен успешно');
+      } catch {
+        // ignore invalid refresh token
+      }
     }
 
+    clearAuthCookies(res);
+    console.log('[AUTH] logout');
+    return sendSuccess(res, { authenticated: false }, 'Выход выполнен успешно');
   } catch (error) {
     handleError(res, error as Error, 'Ошибка выхода:', 'Ошибка сервера при выходе');
   }
@@ -150,18 +210,10 @@ export const logout = async (req: Request, res: Response): Promise<void> => {
  * GET /api/auth/status
  */
 export const getStatus = (req: Request, res: Response): void => {
-  if (isAuthenticated(req)) {
-    return sendSuccess(res, {
-      authenticated: true,
-      user: (req.session as any).user,
-      sessionActive: true
-    });
-  } else {
-    return sendSuccess(res, {
-      authenticated: false,
-      sessionActive: false
-    });
-  }
+  const hasAccessCookie = Boolean((req as any).cookies?.[ACCESS_COOKIE_NAME]);
+  return sendSuccess(res, {
+    authenticated: hasAccessCookie
+  });
 };
 
 /**
@@ -170,23 +222,13 @@ export const getStatus = (req: Request, res: Response): void => {
  */
 export const getMe = async (req: Request, res: Response): Promise<void> => {
   try {
-    if (!isAuthenticated(req)) {
+    // getMe должен вызываться только после middleware authenticate
+    const user = (req as any).user;
+    if (!user) {
       return sendUnauthorized(res);
     }
 
-    const user = await UserModel.findById((req.session as any)!.user.id);
-    if (!user) {
-      // Если пользователь не найден, очищаем сессию
-      if (req.session) {
-        req.session.destroy(() => undefined);
-      }
-      return sendUnauthorized(res, 'Пользователь не найден');
-    }
-
-    return sendSuccess(res, {
-      user: user.toSafeObject() as SafeUser
-    });
-
+    return sendSuccess(res, { user: (user as any).toSafeObject() as SafeUser });
   } catch (error) {
     handleError(res, error as Error, 'Ошибка получения данных пользователя:', 'Ошибка сервера');
   }
