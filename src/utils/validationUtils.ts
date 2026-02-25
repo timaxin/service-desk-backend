@@ -2,20 +2,9 @@
  * Утилиты для валидации и обработки ошибок
  */
 
+import { Request, Response } from 'express';
 import { validationResult, ValidationError as ExpressValidationError } from 'express-validator';
 import { ValidationError } from '../types';
-
-// Определяем базовые интерфейсы для Request и Response
-interface Request {
-  body: any;
-  params: any;
-  query: any;
-}
-
-interface Response {
-  status(code: number): Response;
-  json(data: any): Response;
-}
 
 /**
  * Проверяет результаты валидации и возвращает ошибку 400 если есть проблемы
@@ -50,7 +39,7 @@ export const handleValidationErrors = (req: Request, res: Response): boolean => 
  * @returns true если поле присутствует, false если отсутствует
  */
 export const validateRequiredField = (body: any, fieldName: string, res: Response): boolean => {
-  if (!body[fieldName] || (typeof body[fieldName] === 'string' && body[fieldName].trim().length === 0)) {
+  if (body?.[fieldName] === undefined || body?.[fieldName] === null || (typeof body[fieldName] === 'string' && body[fieldName].trim().length === 0)) {
     res.status(400).json({
       success: false,
       message: `Поле ${fieldName} обязательно`

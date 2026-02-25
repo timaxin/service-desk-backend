@@ -13,8 +13,8 @@ import {
   deleteRequest,
   getRequestsStats
 } from '../controllers/requestController';
-const { authenticate, requireSupport } = require('../middleware/auth');
-const { validateRequest, validateStatusChange, validateComment } = require('../validators/requestValidator');
+import { authenticate, requireSupport } from '../middleware/auth';
+import { validateRequest, validateStatusChange, validateComment } from '../validators/requestValidator';
 
 const router = express.Router();
 

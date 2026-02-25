@@ -13,8 +13,8 @@ import {
   deleteIncident,
   getIncidentsStats
 } from '../controllers/incidentController';
-const { authenticate, requireSupport } = require('../middleware/auth');
-const { validateIncident, validateIncidentStatus, validateUpdate } = require('../validators/incidentValidator');
+import { authenticate, requireSupport } from '../middleware/auth';
+import { validateIncident, validateIncidentStatus, validateUpdate } from '../validators/incidentValidator';
 
 const router = express.Router();
 

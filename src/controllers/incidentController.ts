@@ -3,8 +3,7 @@
  */
 
 import { Response, Request } from 'express';
-// Временно импортируем Incident как any, так как модели еще не переписаны на TypeScript
-const IncidentModel = require('../models/Incident');
+import IncidentModel from '../models/Incident';
 import { handleValidationErrors, validateRequiredField, validateEnum } from '../utils/validationUtils';
 import { sendSuccess, sendSuccessWithPagination, sendCreated, sendNotFound, sendForbidden, handleError } from '../utils/responseUtils';
 import { buildFilter, addTextSearch, buildSort, buildPaginationOptions, buildPaginationResponse, addPeriodFilter, executePaginatedQuery } from '../utils/queryUtils';
@@ -98,7 +97,7 @@ export const createIncident = async (req: Request, res: Response): Promise<void>
     // Заполняем данные пользователя для ответа
     await newIncident.populate('createdBy', 'username email');
 
-    console.log(`✅ Создан новый инцидент ${newIncident.incidentNumber} пользователем ${(req as any).user.username}`);
+    console.log(`Создан новый инцидент ${newIncident.incidentNumber} пользователем ${(req as any).user.username}`);
 
     return sendCreated(res, newIncident, 'Инцидент успешно создан');
 
@@ -126,24 +125,31 @@ export const updateIncident = async (req: Request, res: Response): Promise<void>
       return sendForbidden(res, 'Недостаточно прав для редактирования инцидента');
     }
 
-    // Обновление полей
-    if (title) incident.title = title;
-    if (description) incident.description = description;
-    if (severity) incident.severity = severity;
-    if (type) incident.type = type;
-    if (affectedServices) incident.affectedServices = affectedServices;
-    if (affectedUsers) incident.affectedUsers = affectedUsers;
-    if (assignedTo) incident.assignedTo = assignedTo;
-    if (responseTeam) incident.responseTeam = responseTeam;
-    if (rootCause) incident.rootCause = rootCause;
-    if (resolution) incident.resolution = resolution;
-    if (preventionPlan) incident.preventionPlan = preventionPlan;
-    if (impactCost) incident.impactCost = impactCost;
+    const updates = {
+      title,
+      description,
+      severity,
+      type,
+      affectedServices,
+      affectedUsers,
+      assignedTo,
+      responseTeam,
+      rootCause,
+      resolution,
+      preventionPlan,
+      impactCost
+    };
+
+    for (const [key, value] of Object.entries(updates)) {
+      if (value !== undefined) {
+        (incident as any)[key] = value;
+      }
+    }
 
     await incident.save();
     await incident.populate('createdBy assignedTo responseTeam', 'username email');
 
-    console.log(`✅ Инцидент ${incident.incidentNumber} обновлен пользователем ${(req as any).user.username}`);
+    console.log(`Инцидент ${incident.incidentNumber} обновлен пользователем ${(req as any).user.username}`);
 
     return sendSuccess(res, incident, 'Инцидент успешно обновлен');
 
@@ -178,7 +184,7 @@ export const changeIncidentStatus = async (req: Request, res: Response): Promise
     await incident.changeStatus(status, (req as any).user._id, comment);
     await incident.populate('statusHistory.changedBy', 'username');
 
-    console.log(`✅ Статус инцидента ${incident.incidentNumber} изменен с ${oldStatus} на ${status}`);
+    console.log(`Статус инцидента ${incident.incidentNumber} изменен с ${oldStatus} на ${status}`);
 
     return sendSuccess(res, incident, 'Статус успешно изменен');
 
@@ -215,7 +221,7 @@ export const addUpdate = async (req: Request, res: Response): Promise<void> => {
     // Возвращаем только добавленное обновление
     const newUpdate = incident.updates[incident.updates.length - 1];
 
-    console.log(`✅ Добавлено обновление к инциденту ${incident.incidentNumber}`);
+    console.log(`Добавлено обновление к инциденту ${incident.incidentNumber}`);
 
     return sendCreated(res, newUpdate, 'Обновление добавлено');
 
@@ -242,7 +248,7 @@ export const deleteIncident = async (req: Request, res: Response): Promise<void>
 
     await IncidentModel.findByIdAndDelete(req.params['id']);
 
-    console.log(`✅ Инцидент ${incident.incidentNumber} удален администратором ${(req as any).user.username}`);
+    console.log(`Инцидент ${incident.incidentNumber} удален администратором ${(req as any).user.username}`);
 
     return sendSuccess(res, null, 'Инцидент успешно удален');
 

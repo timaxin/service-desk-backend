@@ -19,28 +19,28 @@ const connectDB = async () => {
 
     const conn = await mongoose.connect(mongoURI, options);
 
-    console.log(`✅ MongoDB подключена: ${conn.connection.host}`);
-    console.log(`📡 База данных: ${conn.connection.name}`);
+    console.log(`MongoDB connected: ${conn.connection.host}`);
+    console.log(`Database: ${conn.connection.name}`);
 
     // Обработка событий подключения
     mongoose.connection.on('error', (err) => {
-      console.error('❌ Ошибка подключения MongoDB:', err);
+      console.error('MongoDB connection error:', err);
     });
 
     mongoose.connection.on('disconnected', () => {
-      console.log('⚠️ MongoDB отключена');
+      console.log('MongoDB disconnected');
     });
 
     // Graceful shutdown
     process.on('SIGINT', async () => {
       await mongoose.connection.close();
-      console.log('🔌 MongoDB подключение закрыто');
+      console.log('MongoDB connection closed');
       process.exit(0);
     });
 
     return conn;
   } catch (error: any) {
-    console.error('❌ Ошибка подключения к MongoDB:', error.message);
+    console.error('MongoDB connection failed:', error.message);
     process.exit(1);
   }
 };

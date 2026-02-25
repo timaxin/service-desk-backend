@@ -3,12 +3,17 @@
  */
 
 import { Response, Request } from 'express';
-// Временно импортируем Request как any, так как модели еще не переписаны на TypeScript
-const RequestModel = require('../models/Request');
+import RequestModel from '../models/Request';
 import { handleValidationErrors, validateRequiredField, validateEnum } from '../utils/validationUtils';
 import { sendSuccess, sendSuccessWithPagination, sendCreated, sendNotFound, sendForbidden, handleError } from '../utils/responseUtils';
 import { buildFilter, addTextSearch, buildSort, buildPaginationOptions, buildPaginationResponse, addPeriodFilter, executePaginatedQuery } from '../utils/queryUtils';
 import { canEditResource, canChangeStatus, canAddInternalComments, canDeleteResource } from '../utils/authUtils';
+
+const getOwnerId = (owner: unknown): string => {
+  if (typeof owner === 'string') return owner;
+  const anyOwner = owner as any;
+  return (anyOwner?._id ?? anyOwner)?.toString();
+};
 
 /**
  * Получение списка запросов с пагинацией и фильтрацией
@@ -93,7 +98,7 @@ export const createRequest = async (req: Request, res: Response): Promise<void> 
     // Заполняем данные пользователя для ответа
     await newRequest.populate('createdBy', 'username email');
 
-    console.log(`✅ Создан новый запрос #${newRequest._id} пользователем ${(req as any).user.username}`);
+    console.log(`Создан новый запрос #${newRequest._id} пользователем ${(req as any).user.username}`);
 
     return sendCreated(res, newRequest, 'Запрос успешно создан');
 
@@ -117,24 +122,32 @@ export const updateRequest = async (req: Request, res: Response): Promise<void> 
     }
 
     // Проверка прав на редактирование
-    if (!canEditResource((req as any).user, request.createdBy)) {
+    if (!canEditResource((req as any).user, getOwnerId(request.createdBy))) {
       return sendForbidden(res, 'Недостаточно прав для редактирования запроса');
     }
 
-    // Обновление полей
-    if (title) request.title = title;
-    if (description) request.description = description;
-    if (category) request.category = category;
-    if (priority) request.priority = priority;
-    if (tags) request.tags = tags;
-    if (assignedTo && ((req as any).user.role === 'admin' || (req as any).user.role === 'support')) {
+    const updates = {
+      title,
+      description,
+      category,
+      priority,
+      tags
+    };
+
+    for (const [key, value] of Object.entries(updates)) {
+      if (value !== undefined) {
+        (request as any)[key] = value;
+      }
+    }
+
+    if (assignedTo !== undefined && ((req as any).user.role === 'admin' || (req as any).user.role === 'support')) {
       request.assignedTo = assignedTo;
     }
 
     await request.save();
     await request.populate('createdBy assignedTo', 'username email');
 
-    console.log(`✅ Запрос #${request._id} обновлен пользователем ${(req as any).user.username}`);
+    console.log(`Запрос #${request._id} обновлен пользователем ${(req as any).user.username}`);
 
     return sendSuccess(res, request, 'Запрос успешно обновлен');
 
@@ -161,7 +174,7 @@ export const changeRequestStatus = async (req: Request, res: Response): Promise<
     }
 
     // Проверка прав на изменение статуса
-    if (!canChangeStatus((req as any).user, request.createdBy)) {
+    if (!canChangeStatus((req as any).user, getOwnerId(request.createdBy))) {
       return sendForbidden(res, 'Недостаточно прав для изменения статуса');
     }
 
@@ -169,7 +182,7 @@ export const changeRequestStatus = async (req: Request, res: Response): Promise<
     await request.changeStatus(status, (req as any).user as any, comment);
     await request.populate('statusHistory.changedBy', 'username');
 
-    console.log(`✅ Статус запроса #${request._id} изменен с ${oldStatus} на ${status}`);
+    console.log(`Статус запроса #${request._id} изменен с ${oldStatus} на ${status}`);
 
     return sendSuccess(res, request, 'Статус успешно изменен');
 
@@ -206,7 +219,7 @@ export const addComment = async (req: Request, res: Response): Promise<void> => 
     // Возвращаем только добавленный комментарий
     const newComment = request.comments[request.comments.length - 1];
 
-    console.log(`✅ Добавлен комментарий к запросу #${request._id}`);
+    console.log(`Добавлен комментарий к запросу #${request._id}`);
 
     return sendCreated(res, newComment, 'Комментарий добавлен');
 
@@ -233,7 +246,7 @@ export const deleteRequest = async (req: Request, res: Response): Promise<void> 
 
     await RequestModel.findByIdAndDelete(req.params['id']);
 
-    console.log(`✅ Запрос #${request._id} удален администратором ${(req as any).user.username}`);
+    console.log(`Запрос #${request._id} удален администратором ${(req as any).user.username}`);
 
     return sendSuccess(res, null, 'Запрос успешно удален');
 

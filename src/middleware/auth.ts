@@ -9,11 +9,12 @@ import User, { IUser } from '../models/User';
 import { verifyAccessToken } from '../utils/jwtUtils';
 
 export interface AuthenticatedRequest extends Request {
-  user: IUser;
+  user?: IUser;
 }
 
-const requireAdminTyped = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-  if (!req.user.role || req.user.role !== 'admin') {
+const requireAdminTyped = (req: Request, res: Response, next: NextFunction): void => {
+  const user = (req as AuthenticatedRequest).user;
+  if (!user?.role || user.role !== 'admin') {
     res.status(403).json({
       success: false,
       message: 'Требуются права администратора',
@@ -24,8 +25,9 @@ const requireAdminTyped = (req: AuthenticatedRequest, res: Response, next: NextF
   next();
 };
 
-const requireSupportTyped = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-  if (!['admin', 'support'].includes(req.user.role)) {
+const requireSupportTyped = (req: Request, res: Response, next: NextFunction): void => {
+  const user = (req as AuthenticatedRequest).user;
+  if (!user?.role || !['admin', 'support'].includes(user.role)) {
     res.status(403).json({
       success: false,
       message: 'Требуются права поддержки или администратора',
@@ -40,7 +42,7 @@ const requireSupportTyped = (req: AuthenticatedRequest, res: Response, next: Nex
  * Проверка авторизации пользователя
  * Использует access token из httpOnly cookie
  */
-const authenticate = async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void | Response> => {
+const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void | Response> => {
   try {
     const accessToken = (req as any).cookies?.accessToken as string | undefined;
     if (!accessToken) {
@@ -67,7 +69,7 @@ const authenticate = async (req: AuthenticatedRequest, res: Response, next: Next
     }
 
     // Добавляем пользователя в запрос для дальнейшего использования
-    req.user = user;
+    (req as AuthenticatedRequest).user = user;
     next();
 
   } catch (error) {
@@ -81,16 +83,16 @@ const authenticate = async (req: AuthenticatedRequest, res: Response, next: Next
 };
 
 /**
- * Опциональная аутентификация - не блокирует запрос если нет сессии
+ * Опциональная аутентификация - не блокирует запрос если нет access token
  */
-const optionalAuth = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => {
+const optionalAuth = async (req: Request, _res: Response, next: NextFunction) => {
   try {
     const accessToken = (req as any).cookies?.accessToken as string | undefined;
     if (accessToken) {
       const payload = verifyAccessToken(accessToken);
       const user = await User.findById(payload.sub);
       if (user && user.isActive) {
-        req.user = user;
+        (req as AuthenticatedRequest).user = user;
       }
     }
     next();
