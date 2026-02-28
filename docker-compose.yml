@@ -18,6 +18,18 @@ services:
     networks:
       - service-desk-network
 
+  # Redis (refresh token blacklist)
+  redis:
+    image: redis:7-alpine
+    container_name: service-desk-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - service-desk-network
+
   # Backend API Server
   backend:
     build:
@@ -31,10 +43,16 @@ services:
       NODE_ENV: production
       PORT: 3000
       MONGODB_URI: mongodb://admin:password123@mongodb:27017/service-desk?authSource=admin
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: change-me-access-secret
+      JWT_REFRESH_SECRET: change-me-refresh-secret
+      JWT_ACCESS_EXPIRES_IN: 15m
+      JWT_REFRESH_EXPIRES_IN: 7d
       SESSION_SECRET: your-super-secret-session-key-change-this-in-production-docker
       FRONTEND_URL: http://localhost:3000
     depends_on:
       - mongodb
+      - redis
     volumes:
       - ./uploads:/app/uploads
     networks:
@@ -42,6 +60,8 @@ services:
 
 volumes:
   mongodb_data:
+    driver: local
+  redis_data:
     driver: local
 
 networks:

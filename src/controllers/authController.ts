@@ -151,7 +151,7 @@ export const refresh = async (req: Request, res: Response): Promise<void> => {
 
     const payload = verifyRefreshToken(refreshToken);
 
-    if (isRefreshJtiBlacklisted(payload.jti)) {
+    if (await isRefreshJtiBlacklisted(payload.jti)) {
       clearAuthCookies(res);
       return sendUnauthorized(res, 'Refresh token недействителен');
     }
@@ -164,7 +164,7 @@ export const refresh = async (req: Request, res: Response): Promise<void> => {
 
     // Ротация refresh: старый jti в blacklist до exp
     if (payload.exp) {
-      blacklistRefreshJti(payload.jti, payload.exp);
+      await blacklistRefreshJti(payload.jti, payload.exp);
     }
 
     const newRefreshJti = generateRefreshJti();
@@ -190,7 +190,7 @@ export const logout = async (req: Request, res: Response): Promise<void> => {
       try {
         const payload = verifyRefreshToken(refreshToken);
         if (payload.exp) {
-          blacklistRefreshJti(payload.jti, payload.exp);
+          await blacklistRefreshJti(payload.jti, payload.exp);
         }
       } catch {
         // ignore invalid refresh token

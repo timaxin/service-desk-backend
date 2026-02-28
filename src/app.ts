@@ -1,7 +1,7 @@
 /**
  * Главный файл приложения Service Desk Backend
  * 
- * Использует безопасную session-based аутентификацию вместо localStorage
+ * Использует JWT (access + refresh) через httpOnly cookies вместо localStorage
  * httpOnly cookies защищают от XSS атак
  * Включает CSRF защиту и rate limiting
  */
@@ -89,7 +89,7 @@ app.use('*', (_req: Request, res: Response) => {
 app.listen(PORT, () => {
   console.log(`Сервер запущен на порту ${PORT}`);
   console.log(`API доступно по адресу: http://localhost:${PORT}/api`);
-  console.log('Используется безопасная аутентификация через сессии');
+  console.log('Используется JWT (access + refresh) через httpOnly cookies');
 });
 
 export default app;
