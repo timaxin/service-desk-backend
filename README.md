@@ -1,12 +1,14 @@
 # Service Desk Backend
 
-Безопасный backend для Service Desk с аутентификацией через сессии.
+Backend API для Service Desk (Express + MongoDB) с аутентификацией через JWT (access + refresh) в httpOnly cookies и refresh token rotation с blacklist в Redis.
 
 ## Безопасность
 
-- **Session-based аутентификация** - не использует localStorage
+- **JWT access + refresh** - передаются только через httpOnly cookies (не localStorage)
+- **Refresh token rotation** - при `POST /api/auth/refresh` старый refresh токен становится недействительным
+- **Redis blacklist** - предотвращает повторное использование старого refresh токена
 - **httpOnly cookies** - защита от XSS атак
-- **CSRF защита** - через sameSite cookies
+- **CSRF защита** - через `sameSite` cookies
 - **Rate limiting** - защита от подбора пароля
 - **Хеширование паролей** - bcrypt с 12 раундами
 - **Валидация данных** - строгая проверка всех входных данных
@@ -15,27 +17,47 @@
 
 ```
 src/
-├── app.js                 # Главный файл приложения
+├── app.ts                 # Главный файл приложения
 ├── config/
-│   └── database.js        # Конфигурация MongoDB
+│   └── database.ts        # Конфигурация MongoDB
 ├── controllers/
-│   ├── authController.js  # Контроллер аутентификации
-│   ├── requestController.js # Контроллер запросов
-│   └── incidentController.js # Контроллер инцидентов
+│   ├── authController.ts  # Контроллер аутентификации
+│   ├── requestController.ts # Контроллер запросов
+│   └── incidentController.ts # Контроллер инцидентов
 ├── middleware/
-│   └── auth.js           # Middleware аутентификации
+│   └── auth.ts           # Middleware аутентификации
 ├── models/
-│   ├── User.js           # Модель пользователя
-│   ├── Request.js        # Модель запроса
-│   └── Incident.js       # Модель инцидента
+│   ├── User.ts           # Модель пользователя
+│   ├── Request.ts        # Модель запроса
+│   └── Incident.ts       # Модель инцидента
 ├── routes/
-│   ├── auth.js           # Маршруты аутентификации
-│   ├── requests.js       # Маршруты запросов
-│   └── incidents.js      # Маршруты инцидентов
+│   ├── auth.ts           # Маршруты аутентификации
+│   ├── requests.ts       # Маршруты запросов
+│   └── incidents.ts      # Маршруты инцидентов
 ├── utils/
+│   ├── jwtUtils.ts
+│   └── refreshTokenBlacklist.ts
 └── validators/
-    └── authValidator.js  # Валидаторы аутентификации
+    ├── authValidator.ts  # Валидаторы аутентификации
+    ├── requestValidator.ts
+    └── incidentValidator.ts
 ```
+
+## Переменные окружения
+
+Проект читает env через `dotenv`.
+
+Смотри `.env.example`.
+
+- **PORT**: порт сервера (default: `3000`)
+- **NODE_ENV**: `development | production`
+- **MONGODB_URI**: строка подключения MongoDB
+- **FRONTEND_URL**: origin для CORS (важно: `credentials: true`)
+- **JWT_ACCESS_SECRET**: secret для access токенов
+- **JWT_REFRESH_SECRET**: secret для refresh токенов
+- **JWT_ACCESS_EXPIRES_IN**: default `15m`
+- **JWT_REFRESH_EXPIRES_IN**: default `7d`
+- **REDIS_URL**: например `redis://localhost:6379`
 
 ## Быстрый старт
 
@@ -50,11 +72,10 @@ cp .env.example .env
 # Отредактируйте .env файл
 ```
 
-### 3. Запуск MongoDB
-```bash
-# Убедитесь что MongoDB запущена на localhost:27017
-# или измените MONGODB_URI в .env
-```
+### 3. Запуск MongoDB + Redis
+
+- **MongoDB** нужна для данных
+- **Redis** используется для blacklist refresh токенов
 
 ### 4. Запуск приложения
 ```bash
@@ -64,6 +85,17 @@ npm run dev
 # Продакшен
 npm start
 ```
+
+### Запуск в Docker
+
+```bash
+docker compose up --build
+```
+
+По умолчанию API:
+
+- `http://localhost:3000/api`
+- `GET http://localhost:3000/api/health`
 
 ## Аутентификация
 
@@ -75,10 +107,11 @@ npm start
 
 ### Как работает наша система
 
-1. **Вход/Регистрация**: данные сохраняются в серверную сессию
-2. **httpOnly cookie**: браузер автоматически отправляет с каждым запросом
-3. **Защита**: JavaScript не может получить доступ к сессии
-4. **Выход**: сессия уничтожается на сервере
+1. **Вход/Регистрация**: сервер выставляет `accessToken` и `refreshToken` в httpOnly cookies
+2. **Access token** используется для доступа к защищенным эндпоинтам
+3. **Refresh token** используется только для `POST /api/auth/refresh`
+4. **Rotation**: при refresh старый refresh токен становится недействительным (jti попадает в Redis blacklist)
+5. **Выход**: cookies очищаются, текущий refresh (если валидный) также blacklisted
 
 ### API эндпоинты аутентификации
 
@@ -99,6 +132,9 @@ POST /api/auth/login
   "password": "Password123"
 }
 
+// Refresh
+POST /api/auth/refresh
+
 // Проверка статуса
 GET /api/auth/status
 
@@ -107,6 +143,28 @@ GET /api/auth/me
 
 // Выход
 POST /api/auth/logout
+```
+
+## Примеры curl (cookies)
+
+Важно: для cookies нужно `-c` (сохранить) и `-b` (отправить).
+
+```bash
+BASE=http://localhost:3000
+
+# register
+curl -i -c cookies.txt -H 'Content-Type: application/json' \
+  -d '{"username":"u1","email":"u1@example.com","password":"Passw0rd!","role":"user"}' \
+  $BASE/api/auth/register
+
+# me (protected)
+curl -i -b cookies.txt $BASE/api/auth/me
+
+# refresh (rotation)
+curl -i -b cookies.txt -c cookies2.txt -X POST $BASE/api/auth/refresh
+
+# old refresh token should be invalid now
+curl -i -b cookies.txt -X POST $BASE/api/auth/refresh
 ```
 
 ## Работа с запросами
@@ -191,9 +249,9 @@ npm test
 ### Структура middleware
 
 ```javascript
-// auth.js - проверка аутентификации
+// auth.ts - проверка аутентификации
 const authenticate = (req, res, next) => {
-  // Проверяет сессию пользователя
+  // Проверяет accessToken cookie
 };
 
 const requireAdmin = (req, res, next) => {
@@ -240,34 +298,31 @@ GET /api/incidents?search=почта&severity=high&status=investigating
 
 ## Безопасность в продакшен
 
-1. **Измените SESSION_SECRET** в .env
-2. **Используйте HTTPS** - cookie secure: true
-3. **Настройте CORS** для вашего домена
-4. **Ограничьте rate limiting**
-5. **Используйте reverse proxy** (nginx)
+1. **Используйте HTTPS** - cookie `secure: true` включается при `NODE_ENV=production`
+2. **Задайте JWT secrets** (`JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`)
+3. **Настройте CORS** (`FRONTEND_URL`) и включите `credentials`
+4. **Ограничьте rate limiting** под нагрузку
+5. **Используйте reverse proxy** (например nginx)
 6. **Настройте логирование**
 
 ## Ключевые файлы и их назначение
 
-### `src/models/User.js`
+### `src/models/User.ts`
 - Хеширование паролей (bcrypt)
 - Методы аутентификации
 - Безопасное возвращение данных без пароля
 
-### `src/controllers/authController.js`
-- **Строка 52**: Сохранение в сессию
-- **Строка 159**: Уничтожение сессии при выходе
-- **Строка 190**: Проверка статуса аутентификации
+### `src/controllers/authController.ts`
+- Выставление `accessToken`/`refreshToken` cookies
+- `POST /refresh` rotation + blacklist в Redis
 
-### `src/middleware/auth.js`
-- **Строка 14**: Проверка сессии вместо токена
-- **Строка 64**: Проверка прав администратора
-- **Строка 78**: Проверка прав поддержки
+### `src/middleware/auth.ts`
+- Проверка `accessToken` cookie
+- RBAC: `requireAdmin`, `requireSupport`
 
-### `src/app.js`
-- **Строка 54**: Настройка сессий с httpOnly cookies
-- **Строка 60**: secure: true для HTTPS
-- **Строка 63**: sameSite: 'strict' для CSRF защиты
+### `src/app.ts`
+- Cookie parser + CORS (`credentials: true`)
+- Роутинг `/api/auth`, `/api/requests`, `/api/incidents`
 
 ## Вклад в проект
 

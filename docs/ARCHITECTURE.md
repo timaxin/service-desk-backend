@@ -1,6 +1,6 @@
 # Архитектура Service Desk Backend
 
-## 🏗️ Общая архитектура
+## Общая архитектура
 
 ```
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
@@ -9,11 +9,11 @@
 └─────────────────┘    └─────────────────┘    └─────────────────┘
        │                        │                        │
        │                        │                        │
-    Browser                 Session Store               Documents
-    Cookies                 (Memory/Redis)             (JSON/BSON)
+    Browser                  Redis (blacklist)          Documents
+    Cookies                 (refresh token jti)        (JSON/BSON)
 ```
 
-## 🔐 Система аутентификации
+## Система аутентификации
 
 ### Flow аутентификации
 
@@ -24,36 +24,39 @@
    ```
 
 2. **Проверка на сервере**
-   ```javascript
-   // authController.js:45
-   req.session.user = {
-     id: user._id,
-     username: user.username,
-     email: user.email,
-     role: user.role
-   };
+   - проверка пароля (bcrypt)
+   - проверка `isActive`
+
+3. **Выставление токенов в httpOnly cookies**
+   ```
+   Set-Cookie: accessToken=...; HttpOnly; Secure; SameSite=Strict
+   Set-Cookie: refreshToken=...; HttpOnly; Secure; SameSite=Strict
    ```
 
-3. **Создание httpOnly cookie**
+4. **Автоматическая отправка cookies с запросами**
    ```
-   Set-Cookie: connect.sid=...; HttpOnly; Secure; SameSite=Strict
+   Cookie: accessToken=...; refreshToken=...
    ```
 
-4. **Автоматическая отправка с запросами**
-   ```
-   Cookie: connect.sid=...
-   ```
+### Refresh token rotation + Redis blacklist
+
+- `POST /api/auth/refresh` принимает `refreshToken` cookie
+- refresh token содержит `jti`
+- при успешном refresh:
+  - старый `jti` добавляется в Redis blacklist до `exp`
+  - клиент получает новый `accessToken` и новый `refreshToken`
+- повторное использование старого refresh приводит к `401`
 
 ### Почему это безопасно?
 
 - **HttpOnly**: JavaScript не может получить доступ к cookie
-- **Secure**: Работает только по HTTPS
+- **Secure**: Работает только по HTTPS (включается при `NODE_ENV=production`)
 - **SameSite**: Защита от CSRF атак
-- **Сессия на сервере**: Данные хранятся в защищенной памяти
+- **Rotation + blacklist**: предотвращает повторное использование refresh токена
 
-## 📊 Модели данных
+## Модели данных
 
-### User Model (`src/models/User.js`)
+### User Model (`src/models/User.ts`)
 
 ```javascript
 {
@@ -74,7 +77,7 @@
 - `toSafeObject()` - возврат без пароля
 - `findByEmailWithPassword()` - поиск с паролем
 
-### Request Model (`src/models/Request.js`)
+### Request Model (`src/models/Request.ts`)
 
 ```javascript
 {
@@ -117,7 +120,7 @@
 - `resolutionTime` - время решения
 - **Индексы** для быстрого поиска
 
-### Incident Model (`src/models/Incident.js`)
+### Incident Model (`src/models/Incident.ts`)
 
 ```javascript
 {
@@ -169,15 +172,13 @@
 **Автоматическая генерация номера:**
 - `INC-000001`, `INC-000002`, и т.д.
 
-## 🛡️ Middleware система
+## Middleware система
 
-### Auth Middleware (`src/middleware/auth.js`)
+### Auth Middleware (`src/middleware/auth.ts`)
 
 ```javascript
-// authenticate() - проверка сессии
-if (!req.session || !req.session.user) {
-  return res.status(401).json({ message: 'Требуется авторизация' });
-}
+// authenticate() - проверка accessToken cookie
+// если cookie отсутствует или токен невалидный -> 401
 
 // requireAdmin() - права администратора
 if (req.user.role !== 'admin') {
@@ -190,14 +191,14 @@ if (!['admin', 'support'].includes(req.user.role)) {
 }
 ```
 
-## 🔄 Flow обработки запросов
+## Flow обработки запросов
 
 ### Пример: Создание запроса
 
 1. **Frontend отправляет запрос**
    ```
    POST /api/requests
-   Headers: Cookie: connect.sid=...
+   Headers: Cookie: accessToken=...
    Body: { title, description, category, priority }
    ```
 
@@ -276,8 +277,8 @@ const stats = await Request.aggregate([
 ## 🔒 Меры безопасности
 
 ### 1. Аутентификация
-- Session-based вместо JWT
-- httpOnly cookies
+- JWT (access + refresh) через httpOnly cookies
+- Refresh rotation + Redis blacklist
 - bcrypt для паролей (12 раундов)
 - Rate limiting
 
@@ -301,49 +302,27 @@ const stats = await Request.aggregate([
 
 ### Для продакшена:
 
-1. **Session Store**: Redis вместо memory
-2. **Load Balancer**: Nginx
-3. **Cluster Mode**: PM2
-4. **Monitoring**: Winston, ELK stack
-5. **Caching**: Redis для частых запросов
+1. **Load Balancer**: Nginx
+2. **Cluster Mode**: PM2
+3. **Monitoring**: Winston, ELK stack
+4. **Caching**: Redis для частых запросов
 
-### Пример конфигурации Redis сессий:
-
-```javascript
-const RedisStore = require('connect-redis')(session);
-const redis = require('redis');
-
-const client = redis.createClient({
-  host: process.env.REDIS_HOST,
-  port: process.env.REDIS_PORT
-});
-
-app.use(session({
-  store: new RedisStore({ client }),
-  secret: process.env.SESSION_SECRET,
-  // ... другие настройки
-}));
-```
+Redis в текущей архитектуре используется как хранилище blacklist для refresh token `jti`.
 
 ## 📝 Логирование и мониторинг
 
 ### Структура логов:
 
 ```javascript
-// Успешные операции
-console.log(`✅ Пользователь ${username} зарегистрирован`);
-
-// Ошибки
-console.error('❌ Ошибка подключения MongoDB:', error);
-
-// Важные события
-console.log(`🚀 Сервер запущен на порту ${PORT}`);
+console.log(`[AUTH] register: ${username}`);
+console.error('MongoDB connection error:', error);
+console.log(`Server started on port ${PORT}`);
 ```
 
 ### Метрики для мониторинга:
 
 - Время ответа API
-- Количество активных сессий
+- Количество refresh blacklist entries (Redis)
 - Ошибки аутентификации
 - Статистика запросов/инцидентов
 - Использование памяти
