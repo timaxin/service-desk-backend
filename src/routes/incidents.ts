@@ -13,65 +13,67 @@ import {
   deleteIncident,
   getIncidentsStats
 } from '../controllers/incidentController';
-import { authenticate, requireSupport } from '../middleware/auth';
+import { authenticate, requireSupport, requireAdmin } from '../middleware/auth';
 import { validateIncident, validateIncidentStatus, validateUpdate } from '../validators/incidentValidator';
 
 const router = express.Router();
+
+router.use(authenticate);
 
 /**
  * GET /api/incidents
  * Получение списка инцидентов
  * Требуется аутентификация
  */
-router.get('/', authenticate, getIncidents);
+router.get('/', getIncidents);
 
 /**
  * GET /api/incidents/stats
  * Получение статистики по инцидентам
  * Требуются права поддержки или администратора
  */
-router.get('/stats', authenticate, requireSupport, getIncidentsStats);
+router.get('/stats', requireSupport, getIncidentsStats);
 
 /**
  * GET /api/incidents/:id
  * Получение одного инцидента по ID
  * Требуется аутентификация
  */
-router.get('/:id', authenticate, getIncidentById);
+router.get('/:id', getIncidentById);
 
 /**
  * POST /api/incidents
  * Создание нового инцидента
  * Требуются права поддержки или администратора
  */
-router.post('/', authenticate, requireSupport, validateIncident, createIncident);
+router.post('/', requireSupport, validateIncident, createIncident);
 
 /**
  * PUT /api/incidents/:id
  * Обновление инцидента
  * Требуются права поддержки или администратора
  */
-router.put('/:id', authenticate, requireSupport, validateUpdate, updateIncident);
+router.put('/:id', requireSupport, validateUpdate, updateIncident);
 
 /**
  * PATCH /api/incidents/:id/status
  * Изменение статуса инцидента
  * Требуются права поддержки или администратора
  */
-router.patch('/:id/status', authenticate, requireSupport, validateIncidentStatus, changeIncidentStatus);
+router.patch('/:id/status', requireSupport, validateIncidentStatus, changeIncidentStatus);
 
 /**
  * POST /api/incidents/:id/updates
  * Добавление обновления к инциденту
  * Требуются права поддержки или администратора
  */
-router.post('/:id/updates', authenticate, requireSupport, addUpdate);
+router.post('/:id/updates', requireSupport, addUpdate);
 
 /**
  * DELETE /api/incidents/:id
  * Удаление инцидента
  * Требуются права администратора
  */
-router.delete('/:id', authenticate, requireSupport, deleteIncident);
+router.delete('/:id', requireAdmin, deleteIncident);
 
 export default router;

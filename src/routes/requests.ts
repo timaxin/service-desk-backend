@@ -13,65 +13,67 @@ import {
   deleteRequest,
   getRequestsStats
 } from '../controllers/requestController';
-import { authenticate, requireSupport } from '../middleware/auth';
+import { authenticate, requireSupport, requireAdmin } from '../middleware/auth';
 import { validateRequest, validateStatusChange, validateComment } from '../validators/requestValidator';
 
 const router = express.Router();
+
+router.use(authenticate);
 
 /**
  * GET /api/requests
  * Получение списка запросов
  * Требуется аутентификация
  */
-router.get('/', authenticate, getRequests);
+router.get('/', getRequests);
 
 /**
  * GET /api/requests/stats
  * Получение статистики по запросам
  * Требуются права поддержки или администратора
  */
-router.get('/stats', authenticate, requireSupport, getRequestsStats);
+router.get('/stats', requireSupport, getRequestsStats);
 
 /**
  * GET /api/requests/:id
  * Получение одного запроса по ID
  * Требуется аутентификация
  */
-router.get('/:id', authenticate, getRequestById);
+router.get('/:id', getRequestById);
 
 /**
  * POST /api/requests
  * Создание нового запроса
  * Требуется аутентификация
  */
-router.post('/', authenticate, validateRequest, createRequest);
+router.post('/', validateRequest, createRequest);
 
 /**
  * PUT /api/requests/:id
  * Обновление запроса
  * Требуется аутентификация и права на редактирование
  */
-router.put('/:id', authenticate, updateRequest);
+router.put('/:id', updateRequest);
 
 /**
  * PATCH /api/requests/:id/status
  * Изменение статуса запроса
  * Требуется аутентификация
  */
-router.patch('/:id/status', authenticate, validateStatusChange, changeRequestStatus);
+router.patch('/:id/status', validateStatusChange, changeRequestStatus);
 
 /**
  * POST /api/requests/:id/comments
  * Добавление комментария к запросу
  * Требуется аутентификация
  */
-router.post('/:id/comments', authenticate, validateComment, addComment);
+router.post('/:id/comments', validateComment, addComment);
 
 /**
  * DELETE /api/requests/:id
  * Удаление запроса
  * Требуются права администратора
  */
-router.delete('/:id', authenticate, requireSupport, deleteRequest);
+router.delete('/:id', requireAdmin, deleteRequest);
 
 export default router;
